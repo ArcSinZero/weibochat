@@ -1,0 +1,20 @@
+# 微博聊天 (weibochat) 依赖
+# Python >= 3.10（源码使用了 `X | Y` 联合类型注解）
+# Windows 桌面端还需系统已安装 Microsoft Edge WebView2 Runtime
+# 安装：py -3 -m pip install -r requirements.txt
+
+# 微博 HTTP 接口、短链展开、图片下载
+requests==2.34.2
+certifi==2026.11.20
+
+# 实时消息通道：优先 WebSocket，缺失时自动降级为长轮询
+websocket-client==1.9.2
+
+# 桌面窗口（Windows 上通过 pythonnet 使用 WinForms / WebView2）
+pywebview==6.2.1
+pythonnet==3.2.1
+
+# 可选：仅 `py sync.py sync --browser` 浏览器后端需要（cookie 失效需重新登录时用）。
+# 主程序运行、日常同步和 PyInstaller 打包都不需要（打包配置已排除）。
+# 如需使用浏览器模式，安装后另执行：py -3 -m playwright install chromium
+playwright==1.65.2

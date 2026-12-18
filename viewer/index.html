@@ -1,0 +1,4515 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>微博聊天</title>
+<style>
+  :root {
+    --bg: #f5f6f7; --panel: #ffffff; --border: #e2e5e9;
+    --text: #1c2229; --muted: #8a929c; --accent: #e6723c; --accent-soft: #fdf0e8;
+    --bubble: #ffffff; --mine: #d3e9fb;
+    /* 次要色也全部变量化：暗色主题只改这一组，不用去每个选择器里追加覆盖 */
+    --active-bg: #eef0f3;        /* 群列表选中底色 */
+    --disabled-bg: #f7f6f3;      /* 输入框禁用底色 */
+    --soft-bg: #f6f8f9;          /* 引用预览条底色 */
+    --quote-bg: rgba(30, 50, 70, .055);
+    --quote-bg-hover: rgba(30, 50, 70, .1);
+    --quote-bar: #7fa3b3;
+    --quote-bar-2: #aac0c9;
+    --quote-bar-3: #cad5db;
+    --quote-text: #5d666a;
+    --quote-text-2: #6b7378;
+    --quote-dim: #8d9a96;
+    --link: #2f6f8f;             /* 消息正文里的可点击链接 */
+    --link-strong: #3f788f;      /* 引用块作者名 */
+    --arrow: #b3bbb8; --arrow-hover: #8a9691;
+    --time: rgba(90, 100, 110, .72);
+    --sys-bg: rgba(0, 0, 0, .045);
+    --img-bg: rgba(0, 0, 0, .05);
+    --img-bg-2: rgba(0, 0, 0, .04);
+    --mark-bg: #ffe9a8;
+    --flash-bg: #fff3c4;
+    --mask-bg: rgba(245, 246, 247, .97);
+    --text-strong: #5b6470;
+    --sb-thumb: #cbd1d7;
+  }
+  /* —— 暗色主题：只覆盖变量 + 少量带色的状态标签 —— */
+  :root[data-theme="dark"] {
+    color-scheme: dark;          /* 原生控件（下拉弹层/滚动条/勾选框）跟着走深色 */
+    --bg: #16181b; --panel: #1e2125; --border: #2d3138;
+    --text: #e4e7ea; --muted: #8b939d; --accent-soft: #3a2a21;
+    --bubble: #262a2f; --mine: #2a4a63;
+    --active-bg: #272b31;
+    --disabled-bg: #202327;
+    --soft-bg: #202428;
+    --quote-bg: rgba(255, 255, 255, .055);
+    --quote-bg-hover: rgba(255, 255, 255, .1);
+    --quote-bar: #4f6d7c;
+    --quote-bar-2: #3f5a67;
+    --quote-bar-3: #35464f;
+    --quote-text: #a9b2b8;
+    --quote-text-2: #97a1a7;
+    --quote-dim: #7b8783;
+    --link: #6fb3d8;
+    --link-strong: #7fb6cc;
+    --arrow: #6b7570; --arrow-hover: #9ea9a3;
+    --time: rgba(200, 208, 214, .55);
+    --sys-bg: rgba(255, 255, 255, .06);
+    --img-bg: rgba(255, 255, 255, .06);
+    --img-bg-2: rgba(255, 255, 255, .05);
+    --mark-bg: #5c4813;
+    --flash-bg: #4a3f1c;
+    --mask-bg: rgba(20, 22, 25, .97);
+    --text-strong: #d3d8dd;
+    --sb-thumb: #3b4048;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html { scrollbar-color: var(--sb-thumb) transparent; }
+  body { background: var(--bg); color: var(--text);
+         font: 14px/1.6 "Microsoft YaHei", "PingFang SC", sans-serif;
+         transition: background-color .18s ease, color .18s ease; }
+  .layout { display: flex; height: 100vh; }
+
+  /* 侧栏 */
+  .sidebar { width: 200px; background: var(--panel); border-right: 1px solid var(--border);
+             padding: 0; overflow: hidden; flex-shrink: 0;
+             display: flex; flex-direction: column;
+             transition: width .18s ease, padding .18s ease; }
+  /* 群列表：占满侧栏剩余高度，独立滚动 */
+  .sidebar #groups { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  /* 底部状态栏：高度与右侧发送栏 / 搜索栏一致（45px = 1px 分隔线 + 7px×2 内边距 + 30px 控件），
+     上下内边距对称。44px 内容区里 26px 图标按钮整数居中 */
+  .sidebar-foot { flex-shrink: 0; height: 45px; box-sizing: border-box;
+                  border-top: 1px solid var(--border); padding: 0 11px;
+                  display: flex; align-items: center; gap: 6px; }
+  .foot-left { display: flex; align-items: center; gap: 6px; }
+  .sidebar-foot .version-label { margin-left: auto; font-size: 11.5px; color: var(--muted);
+                                 white-space: nowrap; }
+  .composer .rt-pill { align-self: center; flex-shrink: 0; }
+  .foot-btn { width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px;
+              background: transparent; color: var(--muted); cursor: pointer; line-height: 0;
+              display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .foot-btn:hover { color: var(--accent); background: var(--bg); }
+  /* 主题切换按钮：月亮 = 当前浅色（点了变深色），太阳 = 当前深色 */
+  #themeBtn .ic-sun { display: none; }
+  :root[data-theme="dark"] #themeBtn .ic-sun { display: block; }
+  :root[data-theme="dark"] #themeBtn .ic-moon { display: none; }
+  .sidebar.collapsed { width: 0; padding: 0; border-right-width: 0; overflow: hidden; }
+  .group-item { position: relative; padding: 9px 21px; cursor: pointer;
+                margin: 0; outline: none; }
+  .group-item:hover { background: var(--bg); }
+  /* 选中：浅灰满宽矩形（无圆角）+ 最左侧蓝色竖条 */
+  .group-item.active { background: var(--active-bg); border-radius: 0;
+                       box-shadow: inset 3px 0 0 #2f7bed; }
+  .group-item.active .gname { font-weight: 600; }
+  /* 置顶群：左上角大头针（留出针的位置，正文右移不重叠） */
+  .group-item .pin { position: absolute; left: 4px; top: 4px; width: 14px; height: 14px;
+                     color: var(--accent); display: none; }
+  .group-item.pinned .pin { display: block; }
+  .group-item.pinned { padding-left: 23px; }
+  .gtop { display: flex; align-items: center; gap: 6px; }
+  .group-item .gname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                       font-size: 13.5px; }
+  /* 会话类型小标签：单聊/官方推送标一个「私」，群聊不标（默认形态） */
+  .group-item .gkind { display: inline-block; font-size: 10px; line-height: 13px;
+                       color: var(--muted); border: 1px solid var(--border); border-radius: 4px;
+                       padding: 0 3px; margin-right: 4px; vertical-align: 1px; font-weight: 400; }
+  .group-item .gtime { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+  .gsub { display: flex; gap: 8px; margin-top: 1px; font-size: 11.5px; color: var(--muted);
+          align-items: center; }
+  .gsub .gprev { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-item .gright { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  /* 未读气泡：灰底白字（灰 = 预览文字的颜色）；群主未读另有一个红色气泡在左侧 */
+  .group-item .badge { display: none; min-width: 18px; height: 18px; padding: 0 5px;
+                       border-radius: 9px; background: var(--muted); color: #fff;
+                       font-size: 11px; line-height: 18px; text-align: center;
+                       font-weight: 600; flex-shrink: 0; }
+  .group-item .badge.show { display: inline-block; }
+  .group-item .badge-owner { display: none; min-width: 18px; height: 18px; padding: 0 5px;
+                             border-radius: 9px; background: #e6584a; color: #fff;
+                             font-size: 11px; line-height: 18px; text-align: center;
+                             font-weight: 600; flex-shrink: 0; cursor: default; }
+  .group-item .badge-owner.show { display: inline-block; }
+
+  /* 「已折叠会话」入口条目：作为虚拟会话参与正常排序（按折叠会话里最新的时间上浮），
+     用 group-item 渲染以复用未读气泡样式，另加 data-folder 让右键/选中/首群选择绕开它。 */
+  .folder-item .gname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                        font-size: 13.5px; }
+  .folder-item .gprev { font-size: 11.5px; }
+
+  /* 群列表右键菜单 */
+  .ctxmenu { position: fixed; z-index: 400; background: var(--panel);
+             border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+             box-shadow: 0 6px 20px rgba(28, 34, 41, .16); min-width: 142px; }
+  .ctx-item { padding: 7px 14px; font-size: 13px; border-radius: 6px; cursor: pointer; }
+  .ctx-item:hover { background: var(--accent-soft); color: var(--accent); }
+  /* 超过撤回时限等不可用项：灰字、不可点 */
+  .ctx-item.disabled { color: var(--muted); opacity: .65; cursor: default; }
+  .ctx-item.disabled:hover { background: transparent; color: var(--muted); }
+
+  /* 主区域 */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+  /* 消息区（含同步进度、浮层按钮、toast 的定位基准） */
+  .msgarea { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+  /* 搜索工具条：搜索条件 + 搜索/清空，位于输入框上面一行（点放大镜就地展开）。
+     高度与发送栏、左侧状态栏严格一致：1px 分隔线 + 7px×2 内边距 + 30px 控件 = 45px */
+  .toolbar { background: var(--panel); border-top: 1px solid var(--border);
+             padding: 7px 16px; display: grid; gap: 6px; align-items: center;
+             /* 三列等宽条件框 + 两个按内容撑开的按钮；用 grid 而非 flex，
+                因为 <select> 在 flex 里会被固有宽度少分几像素，等宽不严格 */
+             grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;
+             /* 展开态不裁剪：昵称下拉要往上弹出到工具栏外面 */
+             overflow: visible;
+             transition: max-height .18s ease, padding .18s ease, border-top-width .18s ease; }
+  /* 控件统一 30px 高（border-box），整条栏才不会被某个控件撑高半像素 */
+  .toolbar input[type=text], #sender, .toolbar button { height: 30px; box-sizing: border-box; }
+  .toolbar input[type=text] { padding: 0 10px; line-height: 28px; border: 1px solid var(--border);
+             border-radius: 8px; font-size: 12.5px; outline: none; background: var(--bubble); }
+  .toolbar input[type=text]:focus { border-color: var(--accent); }
+  /* 搜索栏折叠态：高度、上下内边距、顶部分隔线一起过渡收起（节奏与侧栏折叠一致）；
+     折叠时才裁剪内容（此时不裁会露出条件框） */
+  .toolbar.collapsed { max-height: 0; padding-top: 0; padding-bottom: 0;
+                       border-top-width: 0; overflow: hidden; }
+  /* 三个搜索条件框等宽：各占一列 minmax(0,1fr)，撑满列宽。
+     #sender 是文本输入 + 补全下拉，外层 .sender-box 占列，下拉绝对定位不占布局。
+     下拉底边贴搜索行顶部、间距 4px（与日历弹窗一致）：输入框顶距搜索行顶 8px
+     = 1px 边框 + 7px 内边距，故 bottom 取 100% + 8px + 4px = 100% + 12px */
+  #kw, #date, #sender, .sender-box { width: 100%; min-width: 0; max-width: none; }
+  .sender-box { position: relative; }
+  .sender-list { position: absolute; z-index: 400; bottom: calc(100% + 12px); left: 0;
+                 width: 100%; max-height: 240px; overflow-y: auto;
+                 background: var(--panel); border: 1px solid var(--border);
+                 border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+  .sender-item { padding: 6px 10px; font-size: 14px; cursor: pointer;
+                 display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .sender-item .s-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sender-item .s-cnt { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+  .sender-item:hover, .sender-item.hl { background: var(--bg); color: var(--accent); }
+  .toolbar button { padding: 0 13px; border: none; background: var(--accent); color: #fff;
+            border-radius: 8px; cursor: pointer; font-size: 12.5px; white-space: nowrap;
+            display: inline-flex; align-items: center; }
+  .toolbar button:hover { filter: brightness(1.05); }
+  /* 清空按钮：绿色（与「搜索」橙主色区分），一键清掉搜索栏三个条件 */
+  .toolbar button.clear-btn { background: #3aa675; }
+
+  /* —— 日期选择日历（点日期输入框弹出，参照系统日历样式） —— */
+  .date-cal { position: fixed; z-index: 390; width: 231px; padding: 10px 12px 8px;
+              background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+              box-shadow: 0 10px 30px rgba(0, 0, 0, .18); user-select: none; }
+  .cal-head { display: flex; align-items: center; gap: 2px; margin-bottom: 6px; }
+  .cal-title { flex: 1; text-align: center; font-size: 13px; font-weight: 600;
+               white-space: nowrap; }
+  .cal-nav { width: 22px; height: 22px; padding: 0; border: none; border-radius: 5px;
+             background: transparent; color: var(--muted); cursor: pointer;
+             font-size: 13px; line-height: 1; }
+  .cal-nav:hover { background: var(--bg); color: var(--accent); }
+  .cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; }
+  .cal-week span { font-size: 11px; color: var(--muted); text-align: center; padding: 2px 0; }
+  .cal-grid span { height: 27px; display: flex; align-items: center; justify-content: center;
+                   font-size: 12.5px; border-radius: 6px; }
+  .cal-d { cursor: pointer; }
+  .cal-d:hover { background: var(--bg); }
+  .cal-d.today { color: var(--accent); font-weight: 600; }
+  .cal-d.sel { background: var(--accent); color: #fff; font-weight: 600; }
+  .cal-d.sel:hover { background: var(--accent); filter: brightness(1.05); }
+  .cal-foot { display: flex; justify-content: space-between; margin-top: 5px; }
+  .cal-btn { border: none; background: transparent; color: var(--muted); font-size: 12px;
+             cursor: pointer; padding: 2px 8px; border-radius: 5px; }
+  .cal-btn:hover { color: var(--accent); background: var(--bg); }
+  /* 轻量提示（相对消息区定位，始终浮在输入框上方） */
+  .toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%) translateY(6px);
+           background: rgba(24, 30, 34, .88); color: #fff; font-size: 12.5px;
+           padding: 7px 16px; border-radius: 9px; opacity: 0; pointer-events: none;
+           transition: opacity .18s ease, transform .18s ease; z-index: 320; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  /* 可点的提示（目前只有「界面已更新，点击刷新」用） */
+  .toast.act { pointer-events: auto; cursor: pointer; }
+  .toast.act:hover { background: rgba(24, 30, 34, .96); }
+
+  /* 文件消息附件卡片（media_type 5）：图标 + 文件名 + 「点击保存」。
+     气泡是 white-space:pre-wrap，卡片模板里的换行会被渲染成空行把文字撑开，
+     这里强制 normal 折叠掉；图标高度罩住两行文字（行距收紧 + 图标放大） */
+  .file-card { display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+               white-space: normal;
+               background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+               cursor: pointer; max-width: 320px; transition: border-color .12s ease,
+               background .12s ease; }
+  .file-card:hover { border-color: var(--accent); background: var(--panel); }
+  .file-card svg { flex-shrink: 0; color: var(--accent); }
+  .file-card .f-info { min-width: 0; }
+  .file-card .f-name { font-size: 13px; font-weight: 600; word-break: break-all;
+                       line-height: 1.2; }
+  .file-card .f-sub { font-size: 11px; color: var(--muted); margin-top: 1px;
+                      line-height: 1.1; }
+  .file-card.saving { opacity: .6; pointer-events: none; }
+  /* 文件卡片和图片/视频一样走 .bubble.has-img 居中；连发组里气泡宽度被统一后，
+     卡片也要能跟着缩，否则 320px 的 min-content 会把气泡顶回去 */
+  .msg-row.grp-unified .file-card { max-width: 100%; }
+
+  /* 实时通道状态 */
+  .rt-pill { font-size: 11.5px; padding: 3px 9px; border-radius: 10px; border: 1px solid var(--border);
+             color: var(--muted); display: inline-flex; align-items: center; gap: 5px;
+             white-space: nowrap; }
+  .rt-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #bbb; }
+  .rt-pill.on { color: #3aa675; border-color: #bfe3d1; background: #f2faf6; }
+  .rt-pill.on::before { background: #3aa675; }
+  .rt-pill.off { color: #b5822f; border-color: #f0dcc0; background: #fdf8ef; }
+  .rt-pill.off::before { background: #e0a83c; animation: pulse 1.2s ease-in-out infinite; }
+
+  /* 同步进度条：只有手动点「完全同步本会话」时才出现，占消息区上方一行。
+     放在流内（不绝对定位），条出现时消息区自己让出高度，不会压住消息 */
+  .syncbar { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
+             padding: 8px 16px 9px; background: var(--panel);
+             border-bottom: 1px solid var(--border); }
+  .syncbar[hidden] { display: none; }
+  .syncbar .sb-row { display: flex; align-items: baseline; gap: 10px; font-size: 12.5px;
+                     min-width: 0; }
+  .syncbar .sb-label { flex-shrink: 0; font-weight: 600; color: var(--text); }
+  .syncbar .sb-cur { flex: 1; min-width: 0; color: var(--muted); overflow: hidden;
+                     text-overflow: ellipsis; white-space: nowrap; }
+  .syncbar .sb-stat { flex-shrink: 0; color: var(--muted);
+                      font-variant-numeric: tabular-nums; }
+  .syncbar .sb-track { height: 4px; border-radius: 2px; background: var(--border);
+                       overflow: hidden; }
+  .syncbar .sb-fill { height: 100%; width: 2%; border-radius: 2px; background: var(--accent);
+                      transition: width .35s ease; }
+  /* 补历史时后端只按「页数占保险丝（5000 页）」给百分比，几千页里跑几十页永远是 0.x%，
+     当真画出来就是一条不动的线。这种「总量未知」的阶段改用往复滑块表示在跑 */
+  .syncbar .sb-fill.moving { width: 30%; animation: sbslide 1.15s ease-in-out infinite; }
+  @keyframes sbslide { from { transform: translateX(-105%) } to { transform: translateX(340%) } }
+  .syncbar.failed .sb-fill { background: #d9534f; animation: none; }
+  /* 中止同步的叉：跟在进度文字后，运行中显示，点了走 /api/sync/stop */
+  .syncbar .sb-stop { flex-shrink:0; align-self:center; width:19px; height:19px; padding:0;
+                      border:none; border-radius:4px; background:transparent; color:var(--muted);
+                      font-size:12px; line-height:1; cursor:pointer; }
+  .syncbar .sb-stop:hover { background:var(--border); color:var(--text); }
+  .syncbar .sb-stop:disabled { opacity:.5; cursor:default; }
+  .syncbar .sb-stop[hidden] { display:none; }
+
+  /* 拖放发图：拖到主区域任意位置都高亮提示（提示层本身不吃鼠标事件） */
+  .drop-hint { position: absolute; inset: 8px; z-index: 30; display: none;
+               align-items: center; justify-content: center; pointer-events: none;
+               border: 2px dashed var(--accent); border-radius: 12px;
+               background: rgba(230, 114, 60, .10);
+               color: var(--accent); font-size: 14px; font-weight: 600; }
+  .main.dropping .drop-hint { display: flex; }
+
+  /* 消息区浮层气泡：有新消息（底部居中） */
+  .msg-pills { position: absolute; left: 50%; transform: translateX(-50%); bottom: 16px;
+               z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .newmsg-btn { padding: 8px 18px; border-radius: 18px; border: none;
+               background: var(--accent); color: #fff; font-size: 13px; cursor: pointer;
+               box-shadow: 0 4px 14px rgba(28,34,41,.18); }
+  .newmsg-btn:hover { filter: brightness(1.05); }
+  /* 回到历史消息：贴消息区顶部、灰底，和底部两个橙色气泡区分开 */
+  .backmsg-btn { position: absolute; left: 50%; top: 14px; transform: translateX(-50%);
+                bottom: auto; padding: 8px 18px; border-radius: 18px; border: none;
+                background: #7c8a94; color: #fff; font-size: 13px; cursor: pointer; z-index: 5;
+                box-shadow: 0 4px 14px rgba(28,34,41,.18); }
+  .backmsg-btn:hover { filter: brightness(1.05); }
+
+  /* 消息流 */
+  .msgs { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 12px; }
+
+  /* 发送栏：与上方搜索栏、左侧状态栏同为 45px（1px 线 + 7px×2 内边距 + 30px 控件） */
+  .composer { display: flex; gap: 6px; align-items: flex-end; padding: 7px 16px;
+              border-top: 1px solid var(--border); background: var(--panel); }
+  .composer textarea { flex: 1; resize: none; min-height: 30px; max-height: 120px;
+                       overflow: hidden; padding: 4px 10px; border: 1px solid var(--border);
+                       border-radius: 8px; font-family: inherit; font-size: 13px;
+                       background: var(--bubble);
+                       line-height: 20px;   /* 固定行高：4+4+1+1+20 = 30px，整数对齐 */
+                       outline: none; }
+  .composer textarea:focus { border-color: var(--accent); }
+  .composer textarea:disabled { background: var(--disabled-bg); color: var(--muted); cursor: default; }
+  /* 折叠/搜索等图标按钮：与工具栏按钮同高（28px）、同圆角（8px）的空心按钮 */
+  .composer .side-btn { width: 28px; height: 28px; padding: 0; box-sizing: border-box;
+             border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+             color: var(--muted); cursor: pointer; line-height: 0;
+             display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .composer .side-btn:hover { color: var(--accent); border-color: var(--accent); }
+  /* 引用预览条：位于消息区与发送栏之间，左侧橙色竖条 + 作者名 + 摘要 */
+  .reply-bar { display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 10px;
+               background: var(--soft-bg); border-top: 1px solid var(--border);
+               border-left: 3px solid var(--accent); }
+  .reply-bar .rb-body { flex: 1; min-width: 0; }
+  .reply-bar .rb-name { font-size: 14px; line-height: 1.3; font-weight: 600;
+                        color: var(--link-strong); }
+  .reply-bar .rb-text { font-size: 12px; color: var(--muted); white-space: nowrap;
+                        overflow: hidden; text-overflow: ellipsis; }
+  .reply-bar .rb-close { flex-shrink: 0; width: 22px; height: 22px; padding: 0; border: none;
+                         border-radius: 6px; background: transparent; color: var(--muted);
+                         font-size: 12px; cursor: pointer; line-height: 0; }
+  .reply-bar .rb-close:hover { background: var(--border); color: var(--text); }
+  .day-divider { text-align: center; color: var(--muted); font-size: 12px;
+                 margin: 18px 0 10px; }
+  .day-divider span { background: var(--border); padding: 2px 14px; border-radius: 12px; }
+
+  /* —— 消息流：WhatsApp 风格 —— */
+  /* 头像顶部对齐：别人的发言头像在左上（与昵称行齐平），自己的在右上 */
+  .msg-row { display: flex; gap: 8px; margin-top: 3px; align-items: flex-start; }
+  .msg-row.grp-start { margin-top: 12px; }
+  .msg-row.mine { flex-direction: row-reverse; }
+  .msg-row .avatar { width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0;
+                     color: #fff; font-size: 13px; display: flex; align-items: center;
+                     justify-content: center; font-weight: 600; }
+  .msg-row .avatar.ghost { visibility: hidden; }
+  /* 连发消息：头像保留 32px 宽度维持气泡左缘对齐，但不撑高行。
+     否则 32px 头像会把约 30px 高的气泡行撑出 ~1.8px 空隙，
+     导致组内气泡间距比组首那一行看起来更大。 */
+  .msg-row.cont .avatar.ghost { height: 0; }
+  .msg-row .col { max-width: 66%; display: flex; flex-direction: column; min-width: 0; }
+  .msg-row.mine .col { align-items: flex-end; }
+  /* —— 整条消息只有一个链接时（微博的 t.cn 短链就是这样）——
+     由 rowHtml 在渲染时判定，给行加 .link-only（不再用 :has() 猜结构）。
+       ① 这一行不按 66% 收窄，可以用满整行；
+       ② 气泡宽度取 max-content —— 正好是链接本身的宽度。
+     注意：max-content 的内容盒恒等于文字宽度，余量为 0，任何一点取整都会让
+     最后一个字符掉到下一行。所以真正的余量由 JS 的 unifyBubbleWidths 统一给
+     （小数测量 → 向上取整 → +0.5px），这里只保留「不折行前」的初始外观。
+     给链接加内边距是没用的：气随内容长，内边距会被 max-content 吸收，余量还是 0。 */
+  .msg-row.link-only .col { max-width: 100%; }
+  .msg-row.link-only .bubble { width: max-content; max-width: 100%; }
+  /* —— 连发合并组（consecutive message grouping）——
+     组内所有气泡由 JS（unifyBubbleWidths）统一写成组内最宽那条的宽度，整块左右缘对齐。
+     统一宽度本身来自组内真实内容（图片上限 300，文字本来就在 66% 内折行），不会再超宽，
+     所以这里放开 66% 的行宽限制，并禁止气泡被 flex 压缩：
+       ① .col 的 max-width:66% 会把统一后的文字气泡截窄（318.5 → 276）；
+       ② .brow 是 flex 行，气泡作为 flex 项默认 flex-shrink:1，会被再压一次；
+          而图片最小只能到图片本身宽度，压不下去 —— 两边就一窄一宽，整组看着不齐。 */
+  .msg-row.grp-unified:not(.link-only) > .col { max-width: calc(100% - 40px); }  /* 40 = 头像 32 + gap 8 */
+  .msg-row.grp-unified .brow > .bubble { flex: 0 0 auto; }
+  /* 名字行与气泡各自算行高：名字 14px × 1.3 = 18.2px，写死在这里，
+     不继承 body 的 1.6，也不受气泡内部行高的影响 */
+  .msg-row .name { font-size: 14px; line-height: 1.3; font-weight: 600;
+                   margin: 0 0 2px 3px; }
+  /* 自己的名字行（显示 ID）也在右侧，外边距镜像到右边 */
+  .msg-row.mine .name { margin: 0 3px 2px 0; }
+  .msg-row .bubble { background: var(--bubble); border-radius: 10px; padding: 6px 9px 6px;
+                     box-shadow: 0 1px 1px rgba(15, 25, 35, .08);
+                     white-space: pre-wrap; word-break: break-word; position: relative;
+                     font-size: 14px; line-height: 1.3; }   /* 14 × 1.3 = 18.2px；
+                     引用块、名字行、正文统一 1.3 倍，逐行同距 */
+  .msg-row.mine .bubble { background: var(--mine); }
+  /* 同一人连续发言：视觉上拼成一整个大气泡
+     首条 = 上方大圆角（10px）+ 下方小圆角（4px，不用直角，避免太锐利）
+     中间 = 四角小圆角
+     末条 = 下方大圆角 + 上方小圆角
+     用 :has(+ .msg-row.cont) 判断「后面还有同组消息」，所以无需改渲染逻辑 */
+  .msg-row.cont { margin-top: 2px; }
+  .msg-row.cont .bubble { border-top-left-radius: 3px; border-top-right-radius: 3px; }
+  .msg-row:has(+ .msg-row.cont) .bubble {
+    border-bottom-left-radius: 3px; border-bottom-right-radius: 3px;
+    box-shadow: none;            /* 阴影只留末条，整组看起来是一块，中间不出接缝 */
+  }
+  /* 时间在气泡外面：别人的发言在气泡右边，自己的发言在气泡左边（WeChat 风）。
+     .brow 是「气泡 + 时间」的一行，self 的行用 row-reverse 把时间翻到左侧 */
+  .msg-row .brow { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
+  .msg-row.mine .brow { flex-direction: row-reverse; }
+  .msg-row .time { font-size: 10.5px; color: var(--time);
+                   line-height: 1; user-select: none; flex-shrink: 0;
+                   margin-bottom: 4px; }
+  /* 引用块（支持多层：二次引用 = 引用块里再套一层更淡的） */
+  .quote { position: relative; border-left: 3px solid var(--quote-bar);
+           background: var(--quote-bg);
+           border-radius: 5px; padding: 4px 8px 5px; margin-bottom: 5px;
+           font-size: 14px; color: var(--quote-text);
+           line-height: 1.3;   /* 与气泡正文完全一致：14px / 18.2px，各层引用也一致 */ }
+  /* 不限高：深层嵌套（4 次引用以上）也要完整展示。
+     最外层的 ↑ 箭头是绝对定位的，窄气泡里会压住「引用/作者名」，
+     所以只给作者名行预留一个字符宽的右侧空位；正文行不预留，
+     引用框内文和下方正文的可用宽度保持一致 */
+  .quote.lv0 { cursor: pointer; }
+  .quote.lv0:hover { background: var(--quote-bg-hover); }
+  /* 作者名不再缩字号，跟着引用块一起 14px（只靠加粗和颜色区分，与其他层字号一致） */
+  .quote .q-head b { font-weight: 600; color: var(--link-strong); }
+  /* 没有作者名的层（典型是移动端最外层）用淡色「引用」占位，各层版式仍然对齐 */
+  .quote .q-head b.q-dim { color: var(--quote-dim); font-weight: 500; }
+  /* 只有最外层右上角有 ↑ 箭头（内层没有）。给作者名行留一个字符宽，
+     窄气泡里「引用」或短作者名就不会被悬浮箭头压住；正文行仍用满宽。 */
+  .quote.lv0 > .q-head { padding-right: 1em; }
+  /* 跳转箭头：指北针样式（实心上三角+短方杆），浅灰、悬浮右上角、不占布局宽度。
+     作者名那行现在是 18.2px 行高（引用框 padding-top 4px），17px 的箭头 top 取
+     4 + (18.2-17)/2 ≈ 4.6 → 5px 与作者名垂直居中（绝对定位以 padding 盒为基准） */
+  .quote .q-arrow { position: absolute; top: 5px; right: 2px;
+                    width: 17px; height: 17px;
+                    display: flex; align-items: center; justify-content: center;
+                    color: var(--arrow);
+                    transition: color .15s ease, transform .15s ease; }
+  .quote.lv0:hover .q-arrow { color: var(--arrow-hover);
+                              transform: translateY(-1px); }
+  /* 「回到原来的位置」角标：就是上面那个跳转箭头旋转 180°（指向下方＝回到更早的消息），
+     放在气泡外侧、横向与时间列左缘对齐（时间在气泡右侧 6px 处），
+     不占布局、不挡正文。只在点过 ↑ 之后才出现，点它回到点击跳转前的那条消息。
+     顶端对齐：18px 容器里 17px 的 svg 居中(+0.5px)，且 viewBox 24 内箭头旋转 180° 后
+     图形顶距 svg 顶约 3.2px，合计 3.7px，故 top 取 -3.7px 让箭头顶端与气泡上边缘齐平。 */
+  .qback-arrow { position: absolute; top: -3.7px; left: calc(100% + 6px);   /* 6px = .brow 的 gap */
+                 width: 18px; height: 18px;
+                 padding: 0; border: none; background: transparent; cursor: pointer;
+                 display: flex; align-items: center; justify-content: center;
+                 color: var(--arrow); z-index: 3;
+                 transition: color .15s ease, transform .15s ease; }
+  .qback-arrow svg { display: block; transform: rotate(180deg); }
+  .qback-arrow:hover { color: var(--arrow-hover); transform: scale(1.15); }
+  /* 自己的消息整行镜像：时间在气泡左边，角标也镜像到气泡左侧、与时间列右缘对齐 */
+  .msg-row.mine .qback-arrow { left: auto; right: calc(100% + 6px); }
+  .quote .qt { white-space: pre-wrap; word-break: break-word; }
+  .quote .quote { border-left-width: 2px; border-left-color: var(--quote-bar-2);
+                  background: var(--quote-bg); margin: 3px 0 0; padding: 3px 7px; }
+  /* 层级只靠竖条颜色/底色区分：字号、行高、字色、透明度各层完全一致，
+     否则同一段文字在深一层里会显得忽大忽小、忽深忽浅（原来深层还会被 .q-body 的
+     opacity 压淡，与最深层换色的做法互相打架，已统一掉） */
+  .quote .quote .quote { border-left-color: var(--quote-bar-3); }
+  .quote .q-body { margin-top: 2px; }
+  /* 图片 */
+  /* 图片：只给上限（宽 300 / 高 340），宽高都 auto —— 小图原尺寸显示、绝不放大，
+     大图等比缩到上限内。气泡本身跟着图片收缩，但最低不低于「一行文字」的气泡高度
+     （一行文字 18.2px + 上下 padding 各 6px ≈ 30px，border-box），
+     图片在气泡里居中，小图不会贴在左上角留一块空白。 */
+  /* 图片最大 300×340 等比显示。
+     注意 max-width 全局必须是死的 300px：一旦写成 min(300px, 100%)，图片的
+     min-content 会变成 0，单张图片的气泡就被行的 66% 挤小（300 → 284），
+     本该按 300 上限显示的大图会莫名缩水。100% 那个退路只给合并组用（见下）。 */
+  .chat-img { display: block; width: auto; height: auto;
+              max-width: 300px; max-height: 340px; object-fit: contain;
+              border-radius: 6px; cursor: zoom-in; background: var(--img-bg); }
+  /* 合并组里气泡宽度被统一成了固定值（可能比图片本身窄），图片要能跟着缩，
+     否则图片的 min-content 会把气泡顶回图片宽度，和组里其它气泡对不齐 */
+  .msg-row.grp-unified .chat-img { max-width: 100%; }
+  .msg-row .bubble.has-img { display: flex; align-items: center; justify-content: center;
+                             min-height: 30px; }
+  .img-fail { font-size: 12.5px; color: var(--muted); padding: 18px 26px;
+              background: var(--img-bg-2); border-radius: 6px; }
+  /* 正文里的链接：点击用系统默认浏览器打开（服务端 /api/open_url）
+     break-all 会在行尾随便找个字符就断（一个短链也能被拆成两行）；
+     改成只在实在放不下时断，且优先整条换行。 */
+  .ext-link { color: var(--link); text-decoration: underline; text-underline-offset: 2px;
+              cursor: pointer; word-break: normal; overflow-wrap: anywhere; }
+  .ext-link:hover { color: var(--accent); }
+  /* —— 链接预览卡片（整条消息只有一个链接时异步展开）——
+     先按普通链接渲染，预览拉取成功后由 JS 把气泡内容换成卡片。 */
+  .link-preview { display: flex; width: 268px; max-width: 100%; gap: 9px; padding: 2px;
+                  cursor: pointer; text-align: left; position: relative; }
+  .link-preview:hover .lp-title { color: var(--accent); }
+  .lp-thumb { flex: 0 0 54px; width: 54px; height: 54px; border-radius: 6px;
+              background: var(--soft-bg); overflow: hidden; display: flex;
+              align-items: center; justify-content: center; color: var(--muted); }
+  .lp-thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .lp-thumb svg { width: 22px; height: 22px; opacity: .7; }
+  .lp-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+  .lp-title { font-size: 13px; line-height: 1.35; color: var(--text); font-weight: 500;
+              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 30px; }
+  .lp-desc { font-size: 12px; line-height: 1.4; color: var(--muted);
+             display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .lp-src { position: absolute; top: 3px; right: 3px; font-size: 11px; line-height: 1.3;
+            color: var(--muted); opacity: .8; }
+  /* 动画表情（media_type 15）：本身就是一张（动）图 */
+  .chat-sticker { display: block; width: 132px; height: 132px; object-fit: contain;
+                  border-radius: 8px; cursor: zoom-in; }
+  /* 视频（media_type 10）：封面 + 播放按钮 */
+  .video-box { position: relative; width: 260px; border-radius: 8px; overflow: hidden;
+               cursor: pointer; background: #10151a; }
+  .video-box img { display: block; width: 100%; max-height: 320px; object-fit: cover;
+                   opacity: .92; }
+  .video-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+                width: 44px; height: 44px; border-radius: 50%; background: rgba(0, 0, 0, .55);
+                color: #fff; display: flex; align-items: center; justify-content: center;
+                font-size: 17px; padding-left: 2px; pointer-events: none; }
+  .video-tag { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: #fff;
+               background: rgba(0, 0, 0, .45); padding: 1px 7px; border-radius: 8px;
+               pointer-events: none; }
+  /* 消息正文里的表情 [捂嘴哭] */
+  .emo-img { width: 20px; height: 20px; vertical-align: -4px; margin: 0 1px; }
+  /* 新版 emimage 表情（太阳/月亮/爱心这类符号）：原图不是正方形，别拉变形 */
+  .emo-img-ext { object-fit: contain; }
+  /* 表情选择面板 */
+  .emo-wrap { position: relative; display: flex; align-items: flex-end; }
+  /* 表情按钮：正方形（宽 = 高），与折叠/搜索按钮、工具栏按钮同高 */
+  .composer .emo-btn { width: 28px; height: 28px; padding: 0; box-sizing: border-box;
+             border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+             color: var(--muted); cursor: pointer; line-height: 0;
+             display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .composer .emo-btn:hover { color: var(--accent); border-color: var(--accent); }
+  .composer .emo-btn:disabled { opacity: .45; cursor: default; }
+  .emo-panel { position: absolute; left: 0; bottom: calc(100% + 8px); width: 352px;
+               background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+               box-shadow: 0 10px 30px rgba(28, 34, 41, .16); z-index: 60; overflow: hidden; }
+  /* 分类名一律单行；超出用左右箭头翻页 */
+  .emo-tabs-wrap { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 8px;
+                   border-bottom: 1px solid var(--border); }
+  .emo-tabs { display: flex; flex-wrap: nowrap; gap: 2px; flex: 1; min-width: 0;
+              overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+              scroll-behavior: smooth; }
+  .emo-tabs::-webkit-scrollbar { display: none; }
+  .emo-tab { padding: 3px 9px; font-size: 12px; color: var(--muted); border-radius: 6px;
+             cursor: pointer; flex: 0 0 auto; white-space: nowrap; }
+  .emo-tab.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .composer .emo-pg { flex: 0 0 auto; width: 18px; height: 20px; padding: 0; border: none;
+             border-radius: 4px; background: transparent; color: var(--muted);
+             cursor: pointer; line-height: 0;
+             display: inline-flex; align-items: center; justify-content: center; }
+  .composer .emo-pg:hover { background: var(--bg); color: var(--accent); }
+  .composer .emo-pg:disabled { opacity: .26; cursor: default; background: transparent; }
+  .emo-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 2px;
+              padding: 8px; max-height: 244px; overflow-y: auto; }
+  .emo-grid img { width: 100%; aspect-ratio: 1; object-fit: contain; padding: 3px;
+                  border-radius: 6px; cursor: pointer; }
+  .emo-grid img:hover { background: var(--bg); }
+  .lb-video { max-width: 92vw; max-height: 92vh; border-radius: 6px; margin: auto; }
+  /* 系统提示居中 */
+  .sysline { text-align: center; margin: 10px 0; }
+  .sysline span { font-size: 11.5px; color: var(--muted); background: var(--sys-bg);
+                  padding: 3px 12px; border-radius: 10px; }
+  .msg-row.recalled .bubble { background: transparent; box-shadow: none; color: var(--muted);
+                              font-size: 12.5px; padding: 2px 0; }
+  .msg-row.recalled .bubble .txt { text-decoration: line-through; }
+  /* 关掉「显示已撤回内容」时只显示一句提示：不要删除线 */
+  .msg-row.recalled .bubble .txt.revoked-hide { text-decoration: none; font-style: italic; }
+  .flash { animation: flash 1.6s ease; }
+  @keyframes flash { 0%, 100% { background: transparent; } 25% { background: var(--flash-bg); } }
+  .msg-row .tag { display: inline-block; font-size: 11px; color: var(--muted);
+                  border: 1px solid var(--border); border-radius: 6px; padding: 0 5px;
+                  margin-right: 6px; vertical-align: 1px; }
+
+  /* 大图浮层。
+     居中用 img 的 margin:auto 而不是 align-items/justify-content：flex 的 center
+     遇到比容器高的子元素会把顶部顶到看不见的地方（滚动也回不去顶部），
+     auto 外边距在放不下时会自动收成 0，超长图就能从顶端开始滚。 */
+  .lightbox { position: fixed; inset: 0; background: rgba(12, 16, 20, .88); z-index: 200;
+              display: none; overflow: auto; cursor: zoom-out; }
+  .lightbox.show { display: flex; }
+  .lightbox img { margin: auto; max-width: 92vw; max-height: 92vh; border-radius: 4px;
+                  box-shadow: 0 12px 40px rgba(0, 0, 0, .45); }
+  /* 超长图（高宽比 > 2.2）：压进一屏就只剩一条，改成按宽度铺满、上下滚动看全 */
+  .lightbox img.tall { max-height: none; max-width: min(92vw, 880px); }
+  .empty { text-align: center; color: var(--muted); margin-top: 80px; }
+  mark { background: var(--mark-bg); color: inherit; padding: 0 1px; }
+
+  /* 登录提示层 */
+  .mask { position: fixed; inset: 0; background: var(--mask-bg); z-index: 99;
+          display: flex; align-items: center; justify-content: center; }
+  .mask-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+               padding: 30px 34px; max-width: 430px; text-align: center;
+               box-shadow: 0 10px 36px rgba(28,34,41,.08); }
+  .mask-card h2 { font-size: 17px; margin-bottom: 10px; }
+  .mask-card p { color: var(--muted); font-size: 13px; line-height: 1.7; margin-bottom: 18px; }
+  .mask-card button { padding: 9px 28px; border: none; border-radius: 8px; background: var(--accent);
+                      color: #fff; font-size: 14px; cursor: pointer; }
+  .mask-card button:hover { filter: brightness(1.05); }
+  .mask-card button:disabled { opacity: .6; cursor: default; }
+  .mask-card .hint { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
+  #qrBox { min-height: 180px; display: flex; align-items: center; justify-content: center;
+           margin-bottom: 4px; }
+  #qrBox img { width: 180px; height: 180px; display: none; border-radius: 8px;
+               background: #fff; padding: 6px; border: 1px solid var(--border); }
+  #qrBox .spin { width: 26px; height: 26px; border: 3px solid var(--border);
+                 border-top-color: var(--accent); border-radius: 50%;
+                 animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 设置面板：齿轮按钮弹出，勾选隐藏系统提示 + 同步入口 */
+  #settingsMask { background: rgba(15, 20, 24, .35); z-index: 150; }
+  .set-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+              padding: 20px 24px 22px; width: 530px; max-width: 90vw;
+              max-height: calc(100vh - 24px); overflow-y: auto;
+              box-shadow: 0 12px 40px rgba(28, 34, 41, .22); }
+  .set-card h2 { font-size: 16px; margin: 0 0 4px; text-align: center; }
+  .set-title { font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
+  /* 选项三列紧凑排布：固定列宽靠左，不撑满窗口（用户名3/关闭2/系统提示7 → 3+3+1） */
+  .set-sysgrid { display: grid; grid-template-columns: repeat(3, 152px); column-gap: 8px; justify-content: start; }
+  /* 每行：勾选框 + 名称；悬停整行弹 title 提示（说明这一类具体包含什么文案） */
+  .set-row { display: flex; align-items: flex-start; gap: 9px; font-size: 13.5px;
+             padding: 6px 6px; cursor: pointer; border-radius: 6px; }
+  .set-row:hover { background: var(--bg); }
+  .set-row input { accent-color: var(--accent); width: 15px; height: 15px; flex-shrink: 0;
+                   margin-top: 3px; }
+  .set-row .set-name { line-height: 1.4; }
+  #syncBtn { width: 100%; margin-top: 6px; padding: 8px 0; border: none; border-radius: 8px;
+             background: #3aa675; color: #fff; font-size: 13px; cursor: pointer; }
+  #syncBtn:hover { filter: brightness(1.05); }
+  #syncBtn:disabled { opacity: .5; cursor: default; }
+  /* 登出区：两个按钮并排，与上面「完全同步本会话」同宽 */
+  .set-authrow { display: flex; gap: 8px; margin-top: 8px; }
+  .set-authrow button { flex: 1; padding: 8px 0; border-radius: 8px; font-size: 13px;
+                        cursor: pointer; background: transparent; color: var(--muted);
+                        border: 1px solid var(--border); }
+  .set-authrow button:hover { border-color: #d9534f; color: #d9534f; }
+  /* 「登出并清理」不可逆，常驻危险色提示 */
+  .set-authrow button.wipe { color: #c0392b; border-color: rgba(192, 57, 43, .5); }
+  .set-authrow button.wipe:hover { background: #c0392b; border-color: #c0392b; color: #fff; }
+  .set-authrow button:disabled { opacity: .5; cursor: default; }
+  /* 二次确认弹层（不用原生 confirm：WebView2 里表现不可靠）
+     z-index 必须高于设置面板(150)与赞助码弹层(160)，否则会被盖住点不到 */
+  #confirmMask { z-index: 170; }
+  .confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
+  .confirm-actions button { padding: 8px 20px; border-radius: 8px; font-size: 13px;
+                            cursor: pointer; border: 1px solid var(--border);
+                            background: transparent; color: var(--muted); }
+  .confirm-actions button:hover { background: var(--bg); }
+  .confirm-actions button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
+  .confirm-actions button.danger:hover { filter: brightness(1.08); }
+  /* 点叉的「关闭 / 收进托盘」浮层：由桌面端 Python 的 FormClosing 唤起，
+     浏览器里永远不会出现（关标签页拦不住）。每次点叉都弹，勾了「记住我的选择」才落库。
+     z-index 压过确认弹层，因为它可能叠在设置面板上弹出来 */
+  #closeMask { z-index: 175; background: rgba(15, 20, 24, .35); }
+  .close-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+                padding: 22px 26px 18px; width: 384px; max-width: 88vw;
+                box-shadow: 0 12px 40px rgba(28, 34, 41, .22); }
+  .close-card h2 { font-size: 15.5px; margin: 0 0 14px; }
+  .close-remember { display: flex; align-items: center; gap: 8px; font-size: 13px;
+                    color: var(--muted); padding: 12px 2px 0; border-radius: 6px;
+                    cursor: pointer; user-select: none; }
+  .close-remember:hover { color: var(--fg); }
+  .close-remember input { accent-color: var(--accent); width: 15px; height: 15px; }
+  .close-actions { display: flex; gap: 8px; }
+  .close-actions button { flex: 1; padding: 9px 0; border-radius: 8px; font-size: 13.5px;
+                          cursor: pointer; border: 1px solid var(--border);
+                          background: transparent; color: var(--muted); }
+  .close-actions button:hover { background: var(--bg); }
+  .close-actions button.primary { background: var(--accent); border-color: var(--accent);
+                                  color: #fff; }
+  .close-actions button.primary:hover { filter: brightness(1.05); }
+  /* 赞助行（咖啡杯图标按钮：与搜索等 side-btn 同风格的空心描边按钮） */
+  .set-hint { font-size: 12px; color: var(--muted); margin-top: 12px; line-height: 1.5; }
+  .set-payrow { display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+                margin-top: 10px; font-size: 13px; }
+  #payBtn { width: 30px; height: 30px; padding: 0; box-sizing: border-box;
+            border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+            color: var(--muted); cursor: pointer; line-height: 0;
+            display: inline-flex; align-items: center; justify-content: center;
+            transition: transform .12s ease; }
+  #payBtn:hover { color: var(--accent); border-color: var(--accent); transform: scale(1.1); }
+  /* 收款码弹层（二维码由本文件内的矩阵代码绘制，不再依赖 support.jpg） */
+  #payMask { background: rgba(15, 20, 24, .35); z-index: 160; }
+  .pay-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+              padding: 20px 24px 14px; width: 270px; max-width: 90vw; text-align: center;
+              box-shadow: 0 12px 40px rgba(28, 34, 41, .22); }
+  .pay-card h2 { font-size: 16px; margin: 0 0 12px; }
+  .pay-qr { width: 220px; height: 220px; margin: 0 auto; padding: 8px; box-sizing: border-box;
+            background: #fff; border: 1px solid var(--border); border-radius: 8px;
+            display: flex; align-items: center; justify-content: center; }
+  .pay-qr svg { width: 100%; height: 100%; shape-rendering: crispEdges; }
+  .pay-card .hint { font-size: 11.5px; color: var(--muted); margin: 10px 0 0; }
+
+  /* —— 暗色主题的少量定点修正（浅色底的状态标签、气泡阴影） —— */
+  :root[data-theme="dark"] .rt-pill.on { color: #5fc79b; border-color: #2f4f42; background: #1c2b25; }
+  :root[data-theme="dark"] .rt-pill.off { color: #d8ab5e; border-color: #4a3d27; background: #2a2419; }
+  :root[data-theme="dark"] .rt-pill::before { background: #555b62; }
+  :root[data-theme="dark"] .msg-row .bubble { box-shadow: 0 1px 1px rgba(0, 0, 0, .35); }
+  :root[data-theme="dark"] .ctxmenu,
+  :root[data-theme="dark"] .emo-panel,
+  :root[data-theme="dark"] .set-card { box-shadow: 0 10px 34px rgba(0, 0, 0, .55); }
+  :root[data-theme="dark"] .set-card,
+  :root[data-theme="dark"] .mask-card { border-color: #363b42; }
+  /* 画笔选色浮层：左下角按钮上方弹出，六张色卡（气泡色 + 引用竖条色） */
+  .palette-panel { position: fixed; z-index: 410; left: 12px; bottom: 52px;
+                   background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
+                   padding: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+  .palette-grid { display: flex; gap: 6px; }
+  .palette-swatch { width: 30px; height: 30px; padding: 0; border: 2px solid transparent;
+                    border-radius: 6px; background: transparent; cursor: pointer;
+                    overflow: hidden; box-sizing: border-box; }
+  .palette-swatch:hover { border-color: var(--accent); }
+  .palette-swatch.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .palette-swatch .sw-mine { display: block; width: 100%; height: 100%; box-sizing: border-box;
+                             border-left: 5px solid var(--sw-bar); }
+  /* 配色按钮本身 = 当前配色的实心圆点，颜色取气泡色，随配色和深色主题自动变化 */
+  .palette-dot { width: 13px; height: 13px; border-radius: 50%; display: block;
+                 background: var(--mine); border: 1.5px solid var(--muted); box-sizing: border-box; }
+
+  /* ===== 聊天配色方案：画笔选色，data-palette。默认（无属性）= 雾蓝，老用户外观不变 ===== */
+  /* 配色 · blue（浅色） */
+  :root[data-palette="blue"] {
+    --mine: #d3e9fb;
+    --quote-bg: rgba(30,50,70,.055);
+    --quote-bg-hover: rgba(30,50,70,.1);
+    --quote-bar: #7fa3b3;
+    --quote-bar-2: #aac0c9;
+    --quote-bar-3: #cad5db;
+    --quote-text: #5d666a;
+    --quote-text-2: #6b7378;
+    --quote-dim: #8d9a96;
+    --link: #2f6f8f;
+    --link-strong: #3f788f;
+    --arrow: #b3bbb8;
+    --arrow-hover: #8a9691;
+  }
+  /* 配色 · blue（深色叠加） */
+  :root[data-theme="dark"][data-palette="blue"] {
+    --mine: #2a4a63;
+    --quote-bg: rgba(255,255,255,.055);
+    --quote-bg-hover: rgba(255,255,255,.1);
+    --quote-bar: #4f6d7c;
+    --quote-bar-2: #3f5a67;
+    --quote-bar-3: #35464f;
+    --quote-text: #a9b2b8;
+    --quote-text-2: #97a1a7;
+    --quote-dim: #7b8783;
+    --link: #6fb3d8;
+    --link-strong: #7fb6cc;
+    --arrow: #6b7570;
+    --arrow-hover: #9ea9a3;
+  }
+  /* 配色 · green（浅色） */
+  :root[data-palette="green"] {
+    --mine: #d9efdf;
+    --quote-bg: rgba(40,90,65,.06);
+    --quote-bg-hover: rgba(40,90,65,.1);
+    --quote-bar: #7ba58c;
+    --quote-bar-2: #a8c5b2;
+    --quote-bar-3: #cddfd3;
+    --quote-text: #556b5e;
+    --quote-text-2: #63786a;
+    --quote-dim: #87998d;
+    --link: #2f7a52;
+    --link-strong: #3d8560;
+    --arrow: #a8bdb0;
+    --arrow-hover: #7d9a88;
+  }
+  /* 配色 · green（深色叠加） */
+  :root[data-theme="dark"][data-palette="green"] {
+    --mine: #2b4638;
+    --quote-bg: rgba(255,255,255,.055);
+    --quote-bg-hover: rgba(255,255,255,.1);
+    --quote-bar: #4f7a62;
+    --quote-bar-2: #3d5e4c;
+    --quote-bar-3: #32493d;
+    --quote-text: #a3b5a8;
+    --quote-text-2: #91a497;
+    --quote-dim: #7b8f80;
+    --link: #6fb894;
+    --link-strong: #7fc2a0;
+    --arrow: #6b8575;
+    --arrow-hover: #9ab3a1;
+  }
+  /* 配色 · amber（浅色） */
+  :root[data-palette="amber"] {
+    --mine: #fbe4d2;
+    --quote-bg: rgba(120,75,40,.06);
+    --quote-bg-hover: rgba(120,75,40,.1);
+    --quote-bar: #cc9570;
+    --quote-bar-2: #dcb799;
+    --quote-bar-3: #e9d4c1;
+    --quote-text: #6b5847;
+    --quote-text-2: #7a6755;
+    --quote-dim: #9b8b7a;
+    --link: #a85e32;
+    --link-strong: #b56d40;
+    --arrow: #bfa995;
+    --arrow-hover: #9a806a;
+  }
+  /* 配色 · amber（深色叠加） */
+  :root[data-theme="dark"][data-palette="amber"] {
+    --mine: #5a3d2c;
+    --quote-bg: rgba(255,255,255,.055);
+    --quote-bg-hover: rgba(255,255,255,.1);
+    --quote-bar: #8a6248;
+    --quote-bar-2: #6d4d39;
+    --quote-bar-3: #553c2d;
+    --quote-text: #c0ab99;
+    --quote-text-2: #ae9987;
+    --quote-dim: #93806f;
+    --link: #d99a6c;
+    --link-strong: #e0a87c;
+    --arrow: #8a7360;
+    --arrow-hover: #b09984;
+  }
+  /* 配色 · purple（浅色） */
+  :root[data-palette="purple"] {
+    --mine: #e8e0f6;
+    --quote-bg: rgba(80,60,120,.06);
+    --quote-bg-hover: rgba(80,60,120,.1);
+    --quote-bar: #9a8bb8;
+    --quote-bar-2: #b9acd1;
+    --quote-bar-3: #d5cde5;
+    --quote-text: #5f5873;
+    --quote-text-2: #6d6680;
+    --quote-dim: #908aa0;
+    --link: #6b5896;
+    --link-strong: #7d6aa6;
+    --arrow: #b5acc7;
+    --arrow-hover: #8f84a8;
+  }
+  /* 配色 · purple（深色叠加） */
+  :root[data-theme="dark"][data-palette="purple"] {
+    --mine: #3e3557;
+    --quote-bg: rgba(255,255,255,.055);
+    --quote-bg-hover: rgba(255,255,255,.1);
+    --quote-bar: #6d5e94;
+    --quote-bar-2: #554873;
+    --quote-bar-3: #433959;
+    --quote-text: #b3abc4;
+    --quote-text-2: #a199b3;
+    --quote-dim: #867e9b;
+    --link: #a896d4;
+    --link-strong: #b9a8e0;
+    --arrow: #7a6f94;
+    --arrow-hover: #a99cc4;
+  }
+  /* 配色 · teal（浅色） */
+  :root[data-palette="teal"] {
+    --mine: #d5edea;
+    --quote-bg: rgba(40,90,85,.06);
+    --quote-bg-hover: rgba(40,90,85,.1);
+    --quote-bar: #6fa8a2;
+    --quote-bar-2: #9bc7c2;
+    --quote-bar-3: #c4dedb;
+    --quote-text: #526b68;
+    --quote-text-2: #607a76;
+    --quote-dim: #829995;
+    --link: #2b746e;
+    --link-strong: #3a857e;
+    --arrow: #a5bdb9;
+    --arrow-hover: #799b96;
+  }
+  /* 配色 · teal（深色叠加） */
+  :root[data-theme="dark"][data-palette="teal"] {
+    --mine: #284542;
+    --quote-bg: rgba(255,255,255,.055);
+    --quote-bg-hover: rgba(255,255,255,.1);
+    --quote-bar: #487d78;
+    --quote-bar-2: #38625e;
+    --quote-bar-3: #2d4c49;
+    --quote-text: #a3bab6;
+    --quote-text-2: #91aaa5;
+    --quote-dim: #788e89;
+    --link: #6bbdb5;
+    --link-strong: #7dccc4;
+    --arrow: #6b8b86;
+    --arrow-hover: #9ab5b0;
+  }
+  /* 配色 · gray（浅色） */
+  :root[data-palette="gray"] {
+    --mine: #e6e8eb;
+    --quote-bg: rgba(60,70,80,.05);
+    --quote-bg-hover: rgba(60,70,80,.09);
+    --quote-bar: #9aa3ad;
+    --quote-bar-2: #bcc3ca;
+    --quote-bar-3: #d8dde1;
+    --quote-text: #5b6470;
+    --quote-text-2: #69727d;
+    --quote-dim: #8c959f;
+    --link: #4a5561;
+    --link-strong: #5a6673;
+    --arrow: #b0b8c0;
+    --arrow-hover: #87929c;
+  }
+  /* 配色 · gray（深色叠加） */
+  :root[data-theme="dark"][data-palette="gray"] {
+    --mine: #33383e;
+    --quote-bg: rgba(255,255,255,.055);
+    --quote-bg-hover: rgba(255,255,255,.1);
+    --quote-bar: #6b747e;
+    --quote-bar-2: #535c65;
+    --quote-bar-3: #414951;
+    --quote-text: #b0b8c0;
+    --quote-text-2: #9ea7b0;
+    --quote-dim: #818b94;
+    --link: #9aa9b8;
+    --link-strong: #aab9c8;
+    --arrow: #6b747e;
+    --arrow-hover: #9aa3ad;
+  }
+</style>
+<script>
+/* 主题要在首帧前定下来，否则暗色启动会闪一下白 */
+try {
+  if (localStorage.getItem('wb_theme') === 'dark') {
+    document.documentElement.dataset.theme = 'dark';
+  }
+  const pal = localStorage.getItem('wb_palette');
+  if (pal && pal !== 'blue') document.documentElement.dataset.palette = pal;
+} catch (e) {}
+</script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div id="groups"><div class="empty">暂无数据，请先运行 sync.py 同步</div></div>
+    <div class="sidebar-foot">
+      <div class="foot-left">
+        <button class="foot-btn" id="settingsBtn" onclick="openSettings()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+      <button class="foot-btn" id="themeBtn" onclick="toggleTheme()">
+        <svg class="ic-moon" width="15" height="15" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+        <svg class="ic-sun" width="15" height="15" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+        </svg>
+        </button>
+      <button class="foot-btn" id="paletteBtn" onclick="togglePalette(event)">
+        <span class="palette-dot"></span>
+      </button>
+      </div>
+      <span id="sidebarVersion" class="version-label"></span>
+    </div>
+  </aside>
+  <!-- 聊天配色浮层：点画笔弹出，六张色卡（气泡色 + 引用竖条色） -->
+  <div id="palettePanel" class="palette-panel" style="display:none">
+    <div class="palette-grid" id="paletteGrid"></div>
+  </div>
+  <main class="main">
+    <div class="drop-hint">松开即可发送图片</div>
+    <div class="syncbar" id="syncBar" hidden>
+      <div class="sb-row">
+        <span class="sb-label" id="sbLabel">正在同步</span>
+        <span class="sb-cur" id="sbCur"></span>
+        <span class="sb-stat" id="sbStat"></span>
+        <button class="sb-stop" id="sbStop" title="中止同步" onclick="stopSync()" hidden>✕</button>
+      </div>
+      <div class="sb-track"><div class="sb-fill" id="sbFill"></div></div>
+    </div>
+    <div class="msgarea">
+      <div class="msgs" id="msgs"><div class="empty">选择左侧会话开始浏览</div></div>
+      <div class="msg-pills">
+        <button class="newmsg-btn" id="newBtn" style="display:none" onclick="jumpNew()">有新消息</button>
+      </div>
+      <button class="backmsg-btn" id="backBtn" style="display:none" onclick="backToHistory()">回到历史消息</button>
+      <div id="toast" class="toast"></div>
+    </div>
+    <div class="reply-bar" id="replyBar" style="display:none">
+      <div class="rb-body">
+        <div class="rb-name" id="replyName"></div>
+        <div class="rb-text" id="replyText"></div>
+      </div>
+      <button class="rb-close" onclick="cancelReply()" aria-label="取消引用">✕</button>
+    </div>
+    <div class="toolbar collapsed">
+      <input type="text" id="kw" placeholder="按内容…">
+      <input type="text" id="date" placeholder="按时间…">
+      <div class="sender-box">
+        <input type="text" id="sender" placeholder="按昵称…" autocomplete="off" spellcheck="false">
+        <div id="senderList" class="sender-list" style="display:none"></div>
+      </div>
+      <button onclick="searchNow()">搜索</button>
+      <button class="clear-btn" onclick="clearSearch()">清空</button>
+    </div>
+    <div class="composer">
+      <button class="side-btn" id="sideToggle" onclick="toggleSidebar()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <line x1="9.5" y1="4" x2="9.5" y2="20"/>
+        </svg>
+      </button>
+      <button class="side-btn" id="searchToggle" onclick="toggleSearchbar()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/>
+          <line x1="16.2" y1="16.2" x2="21" y2="21"/>
+        </svg>
+      </button>
+      <div class="emo-wrap">
+        <button id="emoBtn" class="emo-btn" onclick="toggleEmoji(event)">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="9"/>
+            <circle cx="9" cy="10" r="1.15" fill="currentColor" stroke="none"/>
+            <circle cx="15" cy="10" r="1.15" fill="currentColor" stroke="none"/>
+            <path d="M8.4 14.2c.95 1.45 2.15 2.15 3.6 2.15s2.65-.7 3.6-2.15" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <div id="emoPanel" class="emo-panel" style="display:none">
+          <div class="emo-tabs-wrap">
+            <div class="emo-tabs" id="emoTabs"></div>
+            <button class="emo-pg" id="emoPgL">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 18l-6-6 6-6"/>
+              </svg>
+            </button>
+            <button class="emo-pg" id="emoPgR">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 18l6-6-6-6"/>
+              </svg>
+            </button>
+          </div>
+          <div class="emo-grid" id="emoGrid"></div>
+        </div>
+      </div>
+      <textarea id="input" rows="1" disabled placeholder="选择左侧会话后可以发送"></textarea>
+      <span id="rtPill" class="rt-pill">连接中</span>
+    </div>
+    <div id="dateCal" class="date-cal" style="display:none" onclick="event.stopPropagation()"></div>
+  </main>
+</div>
+
+<div id="authMask" class="mask" style="display:none">
+  <div class="mask-card">
+    <h2 id="authTitle">扫码登录</h2>
+    <div id="qrBox"><div class="spin"></div><img id="qrImg" alt="登录二维码"></div>
+    <p class="hint" id="authHint">正在获取二维码…</p>
+  </div>
+</div>
+
+<div id="lightbox" class="lightbox" onclick="closeLightbox()"><img id="lightboxImg" alt=""></div>
+
+<div id="settingsMask" class="mask" style="display:none" onclick="maybeCloseSettings(event)">
+  <div class="set-card" onclick="event.stopPropagation()">
+    <h2>设置</h2>
+    <div class="set-title">聊天窗口</div>
+    <!-- 两列网格：与下方各功能组共用同一套列宽，前两项分别落在第 1、2 列 -->
+    <div class="set-sysgrid">
+      <label class="set-row" title="对方撤回后原内容仍显示（划删除线）；取消勾选则只显示「该消息已撤回」"><input type="checkbox" id="showRecalled" onchange="onRecallToggle(this)">
+        <span class="set-name">显示撤回消息内容</span></label>
+      <label class="set-row" title="整条消息只有一个微博链接时，自动展开成标题+摘要+缩略图卡片；关闭则只显示原链接。也可在卡片上右键「仅显示链接」直接关闭"><input type="checkbox" id="linkPreview" onchange="onLinkPreviewToggle(this)">
+        <span class="set-name">显示微博链接预览</span></label>
+    </div>
+    <div class="set-title">用户名显示方式</div>
+    <!-- 三选一互斥：与微博网页端一致的同时显示 / 只看群昵称 / 只看微博昵称 -->
+    <div id="nameModeGroup" class="set-sysgrid">
+      <label class="set-row" title="显示为「群昵称(微博昵称)」，与微博网页端一致"><input type="radio" name="nameMode" value="both" onchange="onNameMode(this)">
+        <span class="set-name">同时显示</span></label>
+      <label class="set-row" title="只显示群昵称，没设群昵称的成员显示微博昵称"><input type="radio" name="nameMode" value="group" onchange="onNameMode(this)">
+        <span class="set-name">群昵称</span></label>
+      <label class="set-row" title="只显示微博昵称，忽略群昵称"><input type="radio" name="nameMode" value="weibo" onchange="onNameMode(this)">
+        <span class="set-name">微博昵称</span></label>
+    </div>
+    <div class="set-title">关闭按钮（点窗口右上角叉号时）</div>
+    <!-- 两列网格：和下面「系统提示开关」同一套列宽，左项与「撤回提示」齐左 -->
+    <div id="closeActionGroup" class="set-sysgrid">
+      <label class="set-row" title="点叉只把窗口收进任务栏托盘，仍在后台接收消息"><input type="radio" name="closeAction" value="tray" onchange="onCloseAction(this)">
+        <span class="set-name">最小化到托盘</span></label>
+      <label class="set-row" title="点叉直接退出程序，退出后就收不到新消息了"><input type="radio" name="closeAction" value="close" onchange="onCloseAction(this)">
+        <span class="set-name">直接退出</span></label>
+    </div>
+    <div class="set-title">系统提示开关（勾选 = 隐藏，只影响本机显示）</div>
+    <div class="set-sysgrid">
+      <label class="set-row" title="我发布了新微博，快来围观吧"><input type="checkbox" data-sys="newpost" onchange="onSysToggle(this)">
+        <span class="set-name">新微博提示</span></label>
+      <label class="set-row" title="xx 撤回了一条消息"><input type="checkbox" data-sys="recall" onchange="onSysToggle(this)">
+        <span class="set-name">撤回提示</span></label>
+      <label class="set-row" title="xx 加入了群、管理员同意入群"><input type="checkbox" data-sys="join" onchange="onSysToggle(this)">
+        <span class="set-name">入群 / 退群提示</span></label>
+      <label class="set-row" title="官方机器人防诈公告"><input type="checkbox" data-sys="fraud" onchange="onSysToggle(this)">
+        <span class="set-name">诈骗提示</span></label>
+      <label class="set-row" title="早鸟 / 百灵 / 夜猫"><input type="checkbox" data-sys="badge" onchange="onSysToggle(this)">
+        <span class="set-name">群标识播报</span></label>
+      <label class="set-row" title="恭喜 xx 升级至 LV6"><input type="checkbox" data-sys="level" onchange="onSysToggle(this)">
+        <span class="set-name">升级信息</span></label>
+      <label class="set-row" title="空降本群、成就解锁、社区规范"><input type="checkbox" data-sys="other" onchange="onSysToggle(this)">
+        <span class="set-name">其他官方提示</span></label>
+    </div>
+    <div class="set-title">操作</div>
+    <button id="syncBtn" onclick="startSync()">完全同步本会话</button>
+    <div class="set-authrow">
+      <button id="logoutBtn" onclick="doLogout(false)"
+              title="退出登录：删除本机登录凭证，已同步的聊天记录保留">登出</button>
+      <button id="logoutWipeBtn" class="wipe" onclick="doLogout(true)"
+              title="退出登录并删除本机全部聊天记录、图片和文件缓存（不可恢复）">登出并清理</button>
+    </div>
+    <div class="set-payrow">
+      <button id="payBtn" onclick="showPay()" title="赞助作者一杯咖啡">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 8h1a4 4 0 0 1 0 8h-1"/>
+          <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/>
+          <line x1="6" y1="2" x2="6" y2="5"/>
+          <line x1="10" y1="2" x2="10" y2="5"/>
+          <line x1="14" y1="2" x2="14" y2="5"/>
+        </svg></button><span>这个软件不错，赞助作者杯咖啡</span></div>
+    <div class="set-hint" id="uiRev">微博聊天</div>
+    <div class="set-hint">改进意见及 bug 反馈联系 arcsinzero@gmail.com</div>
+  </div>
+</div>
+
+<div id="payMask" class="mask" style="display:none" onclick="closePay()">
+  <div class="pay-card" onclick="event.stopPropagation()">
+    <h2>微信支付二维码</h2>
+    <div class="pay-qr" id="payQr" role="img" aria-label="微信支付二维码"></div>
+    <p class="hint">点击空白处关闭</p>
+  </div>
+</div>
+
+<!-- 通用二次确认（登出 / 清理）：Promise 化的自定义弹层 -->
+<div id="confirmMask" class="mask" style="display:none" onclick="maybeCloseConfirm(event)">
+  <div class="mask-card" style="width:min(420px,86vw)" onclick="event.stopPropagation()">
+    <h2 id="confirmTitle">确认</h2>
+    <p id="confirmDesc"></p>
+    <div class="confirm-actions">
+      <button id="confirmCancel" onclick="closeConfirm(false)">取消</button>
+      <button id="confirmOk" onclick="closeConfirm(true)">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 点叉的「关闭 / 收进托盘」选择：Python 在 FormClosing 里拦下关闭后唤起，
+     每次点叉都弹；勾了「记住我的选择」才落库，之后按设置走 -->
+<div id="closeMask" class="mask" style="display:none" onclick="maybeCloseDialog(event)">
+  <div class="close-card" onclick="event.stopPropagation()">
+    <h2>关闭时怎么处理？</h2>
+    <div class="close-actions">
+      <button class="primary" onclick="closeChoice('tray')">最小化到托盘</button>
+      <button onclick="closeChoice('close')">直接关闭</button>
+    </div>
+    <label class="close-remember"><input type="checkbox" id="closeRemember">
+      <span>记住我的选择，后续可在设置中修改</span></label>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let currentGroup = null;
+let oldestMid = null;    // 当前渲染里最早一条消息的 mid（上翻游标，同网页版 max_mid）
+let newestMid = null;    // 当前渲染里最晚一条消息的 mid（下翻游标）
+let hasMore = true;      // 本地库是否还有更早的消息
+let hasNewer = false;    // 是否还有更晚的消息可下翻（只有定位视图会为 true）
+let loadingOlder = false;
+let loadingNewer = false;
+let selfUid = null;    // 自己的 uid：气泡右对齐
+let tailMeta = null;   // 已渲染最后一条的分组信息（append 时接着分组）
+let headMeta = null;   // 已渲染最前一条（prepend 时记住）
+const PAGE = 20;         // 每页条数，对齐网页版 query_messages count=20
+// 媒体 URL 的缓存代号。图片响应以前带 immutable（一年不过期），同一张图在服务端
+// 重新下载后 URL 不变，浏览器会一直用旧的坏副本（缩略图被裁那次就是）。服务端已改成
+// ETag + no-cache，但已经进缓存的那批只能靠换 URL 踢掉 —— 以后动媒体内容再 +1。
+const MEDIA_REV = 2;
+let loggedIn = true;
+const AVATAR_COLORS = ['#e6723c','#5b8def','#3aa675','#b569c9','#d9a13c','#4fb0c6','#c96a6a'];
+const QUOTE_MAP = new Map();   // mid → {name, content}，右键引用时取原文
+
+async function fetchJSON(url) {
+  const r = await fetch(url);
+  return r.json();
+}
+
+/* —— 登录状态 —— */
+let qrTimer = null;
+
+async function checkAuth() {
+  try {
+    const a = await fetchJSON('/api/auth');
+    loggedIn = !!a.logged_in;
+    if (a.uid) selfUid = String(a.uid);
+  } catch (e) {
+    loggedIn = true;
+  }
+  $('authMask').style.display = loggedIn ? 'none' : 'flex';
+  if (!loggedIn) startQrLogin();
+  return loggedIn;
+}
+
+function showAuth(title) {
+  loggedIn = false;
+  $('authTitle').textContent = title || '扫码登录';
+  $('authMask').style.display = 'flex';
+  startQrLogin();
+}
+
+function setQrHint(text) { $('authHint').textContent = text; }
+
+async function startQrLogin() {
+  clearTimeout(qrTimer);
+  const img = $('qrImg');
+  img.style.display = 'none';
+  $('qrBox').querySelector('.spin').style.display = 'block';
+  setQrHint('正在获取二维码…');
+  try {
+    const r = await fetchJSON('/api/login/qr');
+    if (!r.image) throw new Error(r.error || '没有拿到二维码');
+    img.onload = () => {
+      img.style.display = 'block';
+      const spin = $('qrBox').querySelector('.spin');
+      if (spin) spin.style.display = 'none';
+    };
+    img.src = r.image;
+    setQrHint('打开手机微博 → 扫一扫 → 确认登录');
+    pollQr();
+  } catch (e) {
+    const spin = $('qrBox').querySelector('.spin');
+    if (spin) spin.style.display = 'none';
+    setQrHint('获取二维码失败：' + e.message + '（3 秒后重试）');
+    qrTimer = setTimeout(startQrLogin, 3000);
+  }
+}
+
+function pollQr() {
+  qrTimer = setTimeout(async () => {
+    try {
+      const s = await fetchJSON('/api/login/poll');
+      if (s.status === 'ok') {
+        // 扫码登录后要重新触发一次自动同步。autoStartSync 用会话级标记保证
+        // 「一次会话只同步一次」，不清掉的话 reload 后会被直接跳过，
+        // 新 cookie 到手了却没拉消息，看起来像没同步成功。
+        sessionStorage.removeItem('autoSynced');
+        location.reload();
+        return;
+      }
+      if (s.status === 'scanned') setQrHint('已扫码，请在手机上点「确认登录」');
+      if (s.status === 'error') {
+        setQrHint('登录失败：' + (s.msg || '未知原因') + '，正在换一张二维码…');
+        setTimeout(startQrLogin, 2000);
+        return;
+      }
+      if (s.status === 'expired') { startQrLogin(); return; }
+    } catch (e) {}
+    pollQr();
+  }, 2000);
+}
+
+function fmtListTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000), now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return '昨天';
+  return (d.getMonth() + 1) + '-' + d.getDate();
+}
+
+async function loadGroups() {
+  groupsCache = await fetchJSON('/api/groups');
+  renderGroupList();
+}
+
+const FOLDER_GID = '__folded_folder__';   // 折叠入口的虚拟 gid，不会跟真实会话冲突
+
+/* 折叠入口做成一个虚拟会话，参与正常排序（按折叠会话里最新的时间上浮、不置顶）。
+   折叠数为 0（或折叠的会话已不存在）时返回 null —— 此时不显示这张卡片。 */
+function folderEntry() {
+  if (!foldedIds.length) return null;
+  const folded = groupsCache.filter(g => foldedIds.includes(String(g.group_id)));
+  if (!folded.length) return null;
+  const latest = folded.reduce((m, g) => Math.max(m, Number(g.last_msg_at) || 0), 0);
+  return {
+    group_id: FOLDER_GID,
+    name: viewFolded ? '‹ 返回全部会话' : '已折叠会话',
+    kind: 'group',
+    last_msg_at: latest,
+  };
+}
+
+/* 当前视图应显示的会话：普通视图排除已折叠，折叠视图只留已折叠。
+   两个视图都把折叠入口作为一张卡片并入，一起按时间排序。
+   foldedIds / viewFolded 声明在下方，函数运行时已初始化。 */
+function visibleGroups() {
+  const base = groupsCache.filter(g => {
+    const f = foldedIds.includes(String(g.group_id));
+    return viewFolded ? f : !f;
+  });
+  const folder = folderEntry();
+  return folder ? base.concat(folder) : base;
+}
+
+function renderGroupList() {
+  const box = $('groups');
+  box.innerHTML = '';
+  if (!groupsCache.length) {
+    // 登录后不显示任何引导文案：启动自动同步很快会填满列表
+    if (!loggedIn) box.innerHTML = '<div class="empty">请先登录</div>';
+    return;
+  }
+  const shown = visibleGroups();
+  if (!shown.length) {
+    box.innerHTML = '<div class="empty">暂无会话</div>';
+    return;
+  }
+  sortGroups(shown).forEach(g => {
+    if (g.group_id === FOLDER_GID) {
+      // 折叠入口：作为一张卡片参与排序，左键切换视图。
+      // 带 data-folder 让右键群菜单、选中、首群选择、已读清零都绕开它。
+      const d = document.createElement('div');
+      d.className = 'group-item folder-item' + (viewFolded ? ' active' : '');
+      d.dataset.gid = FOLDER_GID;
+      d.dataset.folder = '1';
+      d.tabIndex = 0;
+      d.innerHTML = `<div class="gtop"><span class="gname">${esc(g.name)}</span>
+          <span class="gtime">${fmtListTime(g.last_msg_at)}</span></div>
+        <div class="gsub"><span class="gprev">${viewFolded ? '点击返回全部会话' : '点击查看已折叠的会话'}</span>
+          <span class="badge"></span></div>`;
+      d.onclick = () => { viewFolded = !viewFolded; renderGroupList(); };
+      d.onkeydown = ev => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); viewFolded = !viewFolded; renderGroupList(); }
+      };
+      box.appendChild(d);
+      return;
+    }
+    if (g.unread) unread[g.group_id] = g.unread;
+    if (g.owner_unread) ownerUnread[g.group_id] = g.owner_unread;
+    const d = document.createElement('div');
+    d.className = 'group-item' + (g.group_id === currentGroup ? ' active' : '') +
+                  (pinned.includes(String(g.group_id)) ? ' pinned' : '');
+    d.dataset.gid = g.group_id;
+    d.tabIndex = 0;                       // 可键盘聚焦（启动时自动落在第一个群上）
+    d.innerHTML = `<svg class="pin" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5
+          c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z"/>
+      </svg>
+      <div class="gtop"><span class="gname">${g.kind === 'user' ? '<span class="gkind">私</span>' : ''}${esc(g.name)}</span>
+        <span class="gtime">${fmtListTime(g.last_msg_at)}</span></div>
+      <div class="gsub"><span class="gprev">${g.last_preview ? esc(previewText(g.last_preview)) : '暂无消息'}</span>
+        <span class="badge-owner"></span><span class="badge"></span></div>`;
+    d.onclick = () => selectGroup(g.group_id);
+    d.onkeydown = ev => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectGroup(g.group_id); }
+    };
+    box.appendChild(d);
+  });
+  renderBadges();
+}
+
+/* 左栏「时间 + 最后一条预览」以库为准就地重刷一次。
+   为什么不能只靠推送：SSE 断过线、队列满被丢帧、或后台同步把新消息写进库却没广播，
+   左栏就会停在旧预览上——点开群却能看到更新的正文，两边对不上。这里不重建 DOM
+   （键盘焦点、滚动位置都不动），只改文本、再按最新时间重排；会话集合变了才整体重画。 */
+async function refreshGroupList() {
+  const groups = await fetchJSON('/api/groups');
+  if (!Array.isArray(groups)) return;
+  const box = $('groups');
+  groupsCache = groups;
+  // 按「当前视图可见的会话」判断集合是否变了：折叠隐藏的会话本就不在 DOM 里，
+  // 不能拿全量集合比，否则折叠视图下每 60 秒都会整体重画、丢掉焦点和滚动位置。
+  const vis = visibleGroups();
+  const sameSet = vis.length === box.querySelectorAll('.group-item').length &&
+    vis.every(g => box.querySelector(`.group-item[data-gid="${g.group_id}"]`));
+  if (!sameSet) { renderGroupList(); return; }
+  groups.forEach(g => {
+    const item = box.querySelector(`.group-item[data-gid="${g.group_id}"]`);
+    if (!item) return;
+    const gt = item.querySelector('.gtime');
+    if (gt) gt.textContent = fmtListTime(g.last_msg_at);
+    const pv = item.querySelector('.gprev');
+    if (pv) {
+      pv.textContent = g.last_preview ? previewText(g.last_preview).slice(0, 80) : '暂无消息';
+    }
+    // 未读 / 群主未读也一起对齐：后台同步是「一页一页往库里写」的，接口每次都现算
+    // owner_unread，这里不接上的话红气泡要等整轮同步结束（loadGroups）才更新，
+    // 补上千条历史时会「等半天」。
+    if (g.unread) unread[g.group_id] = g.unread;
+    if (g.owner_unread) ownerUnread[g.group_id] = g.owner_unread;
+  });
+  renderBadges();
+  resortGroupsDOM();
+}
+
+/* 和库对账：刷新左栏；当前群停在最底部时，把断线期间错过的消息追加进来 */
+async function reconcileGroups() {
+  try {
+    if (groupsCache.length) await refreshGroupList();
+    else await loadGroups();
+  } catch (e) { /* 本地接口偶发失败不用打扰用户 */ }
+  if (currentGroup && !inContextView && !hasFilter() && !hasNewer && !pendingNew &&
+      isNearBottom()) {
+    maybeLoadNewer(true);
+  }
+}
+
+/* —— 群排序 / 置顶 —— */
+/* 排序：置顶的按置顶先后排在最前，其余按最后消息时间新→旧（动态，新消息到达即上浮） */
+function sortGroups(list) {
+  const pinIdx = g => {
+    const i = pinned.indexOf(String(g.group_id));
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  return list.slice().sort((a, b) => {
+    // 「只看已折叠会话」视图里，「返回全部会话」卡片置顶（连置顶会话也压过去）。
+    // 普通视图不变：折叠入口仍按其中最新消息的时间自然上浮。
+    if (viewFolded && a.group_id !== b.group_id) {
+      if (a.group_id === FOLDER_GID) return -1;
+      if (b.group_id === FOLDER_GID) return 1;
+    }
+    const pa = pinIdx(a), pb = pinIdx(b);
+    if (pa !== pb) return pa - pb;
+    return (Number(b.last_msg_at) || 0) - (Number(a.last_msg_at) || 0);
+  });
+}
+
+/* 收到新消息后不重拉接口，直接把现有卡片按新顺序移动到正确位置。
+   「已折叠会话」卡片也是 .group-item，会按折叠会话里的最新时间一起上浮。 */
+function resortGroupsDOM() {
+  const box = $('groups');
+  sortGroups(visibleGroups()).forEach(g => {
+    const el = box.querySelector(`.group-item[data-gid="${g.group_id}"]`);
+    if (el) box.appendChild(el);
+  });
+}
+
+let pinned = [];
+let ownerAlertOff = [];   // 关掉了群主发言提示的群（红气泡不显示）
+let foldedIds = [];       // 被折叠的会话 gid（服务端 meta 持久化）
+let viewFolded = false;   // 当前是否处于「只看已折叠会话」视图
+async function loadPins() {
+  try {
+    const r = await fetchJSON('/api/pins');
+    pinned = (r.pins || []).map(String);
+  } catch (e) { pinned = []; }
+}
+
+async function loadOwnerAlert() {
+  try {
+    const r = await fetchJSON('/api/owner_alert');
+    ownerAlertOff = (r.off || []).map(String);
+  } catch (e) { ownerAlertOff = []; }
+}
+
+async function loadFolded() {
+  try {
+    const r = await fetchJSON('/api/folded');
+    foldedIds = (r.folded || []).map(String);
+  } catch (e) { foldedIds = []; }
+}
+
+function hideGroupMenu() {
+  document.querySelectorAll('.ctxmenu').forEach(m => m.remove());
+}
+
+function showGroupMenu(item, x, y) {
+  hideGroupMenu();
+  const gid = String(item.dataset.gid);
+  const isPin = pinned.includes(gid);
+  const alertOff = ownerAlertOff.includes(gid);
+  const isFolded = foldedIds.includes(gid);
+  const g = groupsCache.find(x2 => String(x2.group_id) === gid);
+  // 群主发言提示只对群聊有意义：带「私」标记的不显示这一项
+  const isUser = !!item.querySelector('.gkind');
+  const items = [`<div class="ctx-item" data-act="pin">${isPin ? '取消置顶' : '设为置顶'}</div>`];
+  if (!isUser) {
+    items.push(`<div class="ctx-item" data-act="alert">${alertOff ? '打开群主发言提示' : '取消群主发言提示'}</div>`);
+  }
+  items.push(`<div class="ctx-item" data-act="fold">${isFolded ? '取消折叠' : '折叠会话'}</div>`);
+  const menu = document.createElement('div');
+  menu.className = 'ctxmenu';
+  menu.innerHTML = items.join('');
+  menu.style.left = Math.min(x, window.innerWidth - 150) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - (items.length * 36 + 2)) + 'px';
+  menu.addEventListener('click', async ev => {
+    ev.stopPropagation();
+    const row = ev.target.closest('.ctx-item');
+    if (!row) return;
+    hideGroupMenu();
+    const act = row.dataset.act;
+    try {
+      if (act === 'pin') {
+        const pin = !isPin;
+        const r = await fetch('/api/pin', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ group_id: gid, pinned: pin }) });
+        const j = await r.json();
+        pinned = (j.pins || []).map(String);
+        document.querySelectorAll('#groups .group-item').forEach(el => {
+          el.classList.toggle('pinned', pinned.includes(String(el.dataset.gid)));
+        });
+        resortGroupsDOM();
+        if (g) toast(pin ? `已置顶「${g.name}」` : `已取消置顶「${g.name}」`);
+      } else if (act === 'fold') {
+        // 折叠 / 取消折叠：折叠的会话从普通视图移走，可从「已折叠会话」入口找回
+        const fold = !isFolded;
+        const r = await fetch('/api/folded', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ group_id: gid, folded: fold }) });
+        const j = await r.json();
+        foldedIds = (j.folded || []).map(String);
+        // 折叠视图里取消折叠到空：没有卡片可点了，退回普通视图
+        if (!foldedIds.length && viewFolded) viewFolded = false;
+        renderGroupList();
+        // 正在看的会话被移出当前视图时，自动切到视图里的第一个会话，
+        // 免得聊天区还开着它、左栏却没有对应高亮项
+        if (currentGroup && !visibleGroups().some(x => String(x.group_id) === String(currentGroup))) {
+          selectFirstGroup();
+        }
+        if (g) toast(fold ? `已折叠会话「${g.name}」` : `已取消折叠「${g.name}」`);
+      } else {
+        // 群主发言提示：控制该群未读里的红色群主气泡
+        const enabled = alertOff;
+        const r = await fetch('/api/owner_alert', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ group_id: gid, enabled: enabled }) });
+        const j = await r.json();
+        ownerAlertOff = (j.off || []).map(String);
+        renderBadges();
+        if (g) toast(enabled ? `已打开「${g.name}」的群主发言提示`
+                             : `已关闭「${g.name}」的群主发言提示`);
+      }
+    } catch (e2) {
+      toast('操作失败');
+    }
+  });
+  document.body.appendChild(menu);
+}
+
+/* —— 侧栏折叠：折叠后聊天区占满整个窗口（每次打开默认显示，不记忆折叠状态） —— */
+function toggleSidebar() {
+  document.querySelector('.sidebar').classList.toggle('collapsed');
+}
+
+/* —— 搜索栏折叠：高度/内边距/分隔线一起过渡（默认折叠，放大镜按钮展开） —— */
+function toggleSearchbar() {
+  const tb = document.querySelector('.toolbar');
+  if (tb.classList.contains('collapsed')) {
+    // 展开：量出目标高度过渡展开；结束后清掉内联值恢复 auto，窗口缩放折行时不被裁切
+    tb.style.maxHeight = tb.scrollHeight + 'px';
+    tb.classList.remove('collapsed');
+    tb.addEventListener('transitionend', function h(e) {
+      if (e.propertyName !== 'max-height') return;
+      tb.style.maxHeight = '';
+      tb.removeEventListener('transitionend', h);
+    });
+  } else {
+    // 收起：内联样式优先级高于类，max-height 必须也走内联归零，
+    // 先固定当前高度为数值起点，再过渡到 0（auto→0 无法产生动画）
+    tb.style.maxHeight = tb.getBoundingClientRect().height + 'px';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      tb.style.maxHeight = '0px';
+      tb.classList.add('collapsed');
+    }));
+  }
+}
+
+/* 消息上右键 → 引用 / 撤回菜单。
+   撤回不再按「3 分钟」在本地掐：群主/管理员本来就能超时撤回，客户端不掌握这些身份，
+   一律放行，由服务端判定；真的超时了服务端会回错误，界面弹气泡提示。 */
+function showMsgMenu(row, x, y) {
+  hideGroupMenu();
+  const mid = row.dataset.mid;
+  const mine = row.classList.contains('mine');
+  const recalled = row.classList.contains('recalled');
+  // 复制的是「可读的正文」：附件气泡（图片/表情/视频/文件）没有文字可复制，就不给这一项
+  const hasAttachment = !!row.querySelector('.chat-img, .chat-sticker, .video-box, .file-card');
+  const copyable = hasAttachment ? '' : plainText((QUOTE_MAP.get(String(mid)) || {}).content);
+  let items = '';
+  // 搜索结果里右键：给一条「查看前后文」，清掉搜索条件、把这附近的原样上下文载回来
+  if (hasFilter()) items += '<div class="ctx-item" data-act="context">查看前后文</div>';
+  if (copyable) items += '<div class="ctx-item" data-act="copy">复制</div>';
+  items += '<div class="ctx-item" data-act="quote">引用</div>';
+  // 文件消息多给一项「打开文件夹」：在系统资源管理器里定位到保存目录
+  if (row.querySelector('.file-card')) {
+    items += '<div class="ctx-item" data-act="open-folder">打开文件夹</div>';
+  }
+  if (mine && !recalled) items += '<div class="ctx-item" data-act="recall">撤回</div>';
+  const menu = document.createElement('div');
+  menu.className = 'ctxmenu';
+  menu.innerHTML = items;
+  // 先挂上去量出实际尺寸再定位：菜单项数量不固定（搜索态多一项「查看前后文」）
+  menu.style.visibility = 'hidden';
+  document.body.appendChild(menu);
+  const mr = menu.getBoundingClientRect();
+  menu.style.left = Math.max(6, Math.min(x, window.innerWidth - mr.width - 8)) + 'px';
+  menu.style.top = Math.max(6, Math.min(y, window.innerHeight - mr.height - 8)) + 'px';
+  menu.style.visibility = '';
+  menu.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const it = ev.target.closest('.ctx-item');
+    if (!it || it.classList.contains('disabled')) return;
+    hideGroupMenu();
+    if (it.dataset.act === 'copy') copyMsg(copyable);
+    else if (it.dataset.act === 'quote') startReply(mid);
+    else if (it.dataset.act === 'recall') recallMsg(mid, row);
+    else if (it.dataset.act === 'context') viewContext(mid);
+    else if (it.dataset.act === 'open-folder') openFolder(mid);
+  });
+}
+
+/* 复制正文到系统剪贴板。
+   主路是本地服务的 /api/clipboard（进程直接写剪贴板，不依赖浏览器权限）；
+   服务不在（比如页面被单独打开）时才退回浏览器 API：先异步剪贴板，
+   最后兜底 textarea + execCommand。 */
+async function copyText(t) {
+  try {
+    const r = await fetch('/api/clipboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: t }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (d && d.ok) return true;
+  } catch (e) { /* 落到浏览器 API */ }
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(t);
+      return true;
+    }
+  } catch (e) { /* 落到 execCommand */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, t.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function copyMsg(text) {
+  const t = plainText(text);
+  if (!t) { toast('这条没有可复制的文字'); return; }
+  const ok = await copyText(t);
+  toast(ok ? '已复制' : '复制失败');
+}
+
+/* 正文里给用户看的纯文字：emimage 占位（[/ee8189.png]）不是可读内容，复制时丢掉 */
+function plainText(s) {
+  return String(s || '')
+    .replace(/\[\/[0-9a-z]+\.png\]\uFE0F?/gi, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
+}
+
+/* 已撤回消息的右键菜单：只有一项「不再显示撤回消息」。
+   点了等价于去设置里取消勾选「显示撤回消息内容」，之后所有撤回内容都只显示占位提示。 */
+function showRecalledMenu(x, y) {
+  hideGroupMenu();
+  const menu = document.createElement('div');
+  menu.className = 'ctxmenu';
+  menu.innerHTML = '<div class="ctx-item" data-act="hide-recall">不再显示撤回消息</div>';
+  menu.style.visibility = 'hidden';
+  document.body.appendChild(menu);
+  const mr = menu.getBoundingClientRect();       // 先量尺寸再定位，避免超出窗口
+  menu.style.left = Math.max(6, Math.min(x, window.innerWidth - mr.width - 8)) + 'px';
+  menu.style.top = Math.max(6, Math.min(y, window.innerHeight - mr.height - 8)) + 'px';
+  menu.style.visibility = '';
+  menu.addEventListener('click', ev => {
+    ev.stopPropagation();
+    if (!ev.target.closest('.ctx-item')) return;
+    hideGroupMenu();
+    hideRecalledContent();
+  });
+}
+
+/* 关闭「显示撤回消息内容」：设置项同步取消勾选、记住选择、当前列表立即收起原文 */
+function hideRecalledContent() {
+  showRecalled = false;
+  try { localStorage.setItem('wb_show_recalled', '0'); } catch (e) {}
+  const cb = $('showRecalled');
+  if (cb) cb.checked = false;
+  document.querySelectorAll('#msgs .msg-row.revoked-orig .bubble').forEach(b => {
+    b.innerHTML = '<span class="txt revoked-hide">该消息已撤回</span>';
+  });
+  toast('已关闭：不再显示撤回消息的内容');
+}
+
+async function recallMsg(mid, row) {
+  try {
+    const r = await fetch('/api/recall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group_id: currentGroup, mid })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (d.login === false) { showAuth('登录已失效'); return; }
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    // 即时反馈：原消息就地画删除线；「撤回了一条消息」提示由实时推送自己补进来
+    if (row) {
+      row.classList.add('recalled');
+      const b = row.querySelector('.bubble');
+      if (b && !showRecalled) b.innerHTML = '<span class="txt revoked-hide">该消息已撤回</span>';
+    }
+    toast('已撤回');
+  } catch (e) {
+    // 超时由服务端判定：这里只负责把「超时」和别的失败分开说清楚
+    const msg = String((e && e.message) || e);
+    // 服务端超时原文：recall msg not allowed, over 3 mins! (error_code 20342)
+    // 用错误码兜底，文案改了我这边也不会认不出来
+    if (/20342|over\s*3|3\s*min|超过|超时|not\s*allowed/i.test(msg)) {
+      toast('撤回超时');
+    } else {
+      toast('撤回失败：' + msg);
+    }
+  }
+}
+
+/* 系统提示上右键 → 「屏蔽类别名」，分类与设置面板的 7 个开关一一对应。 */
+function showSysMenu(x, y, cat) {
+  hideGroupMenu();
+  const label = SYS_LABELS[cat] || SYS_LABELS.other;
+  const menu = document.createElement('div');
+  menu.className = 'ctxmenu';
+  menu.innerHTML = `<div class="ctx-item" data-act="hide-sys">屏蔽${esc(label)}</div>`;
+  menu.style.visibility = 'hidden';
+  document.body.appendChild(menu);
+  const mr = menu.getBoundingClientRect();       // 先量尺寸再定位，避免超出窗口
+  menu.style.left = Math.max(6, Math.min(x, window.innerWidth - mr.width - 8)) + 'px';
+  menu.style.top = Math.max(6, Math.min(y, window.innerHeight - mr.height - 8)) + 'px';
+  menu.style.visibility = '';
+  menu.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const item = ev.target.closest('.ctx-item');
+    if (!item) return;
+    hideGroupMenu();
+    setSysHidden(cat, true, true);   // 就地隐藏，不重建列表，视口不动
+  });
+}
+
+/* 群卡片上右键 → 置顶菜单；消息上右键 → 引用菜单（自己的消息同样可以）；
+   其他区域保持浏览器默认 */
+document.addEventListener('contextmenu', e => {
+  if (!e.target.closest) return;
+  const item = e.target.closest('.group-item');
+  // 折叠入口卡片不是会话：右键不弹置顶/折叠菜单（保持浏览器默认）
+  if (item && !item.dataset.folder) { e.preventDefault(); showGroupMenu(item, e.clientX, e.clientY); return; }
+  // 系统提示行：右键按类屏蔽（与设置面板的 7 类开关共用同一套逻辑）
+  const row = e.target.closest('#msgs .msg-row');
+  const sys = e.target.closest('#msgs .sysline');
+  if (sys) {
+    e.preventDefault();
+    showSysMenu(e.clientX, e.clientY, sys.dataset.sys || 'other');
+    return;
+  }
+  // 链接预览卡片：右键只给「仅显示链接」（与设置里「显示微博链接预览」联动）
+  if (e.target.closest('.link-preview')) {
+    e.preventDefault();
+    showLinkCardMenu(e.clientX, e.clientY);
+    return;
+  }
+  // 已撤回的消息原文（划删除线那行）：仍只给「不再显示撤回消息」
+  if (row && row.classList.contains('revoked-orig')) {
+    e.preventDefault();
+    showRecalledMenu(e.clientX, e.clientY);
+    return;
+  }
+  if (!row || row.classList.contains('recalled')) return;
+  if (!row.dataset.mid) return;
+  e.preventDefault();
+  showMsgMenu(row, e.clientX, e.clientY);
+});
+document.addEventListener('click', hideGroupMenu);
+document.addEventListener('click', hidePalette);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { hideGroupMenu(); hidePalette(); closeSettings(); cancelReply(); closeCal(); }
+});
+
+function selectGroup(gid) {
+  currentGroup = gid;
+  document.querySelectorAll('.group-item').forEach(e => {
+    if (!e.dataset.folder) e.classList.toggle('active', e.dataset.gid === gid);
+  });
+  clearUnread(gid);
+  pendingNew = 0;
+  hasNewer = false;
+  farAboveLatest = false;
+  updateNewPill();
+  $('backBtn').style.display = 'none';
+  historyPos = null;
+  cancelReply();       // 换群时清掉上一条引用
+  syncComposer();
+  load();
+}
+
+/* —— 发送消息 —— */
+let sending = false;
+
+function syncComposer() {
+  const ok = !!currentGroup && loggedIn && !sending;
+  $('input').disabled = !ok;
+  $('input').placeholder = inputPlaceholder();
+}
+
+/* 输入框占位提示：未聚焦时灰色显示快捷键，聚焦后换成「输入消息…」 */
+function inputPlaceholder() {
+  if (!currentGroup) return '选择左侧会话后可以发送';
+  return document.activeElement === $('input')
+    ? '输入消息…' : 'Enter 发送 / Ctrl+Enter 换行';
+}
+$('input').addEventListener('focus', syncComposer);
+$('input').addEventListener('blur', syncComposer);
+
+/* —— 引用回复 ——
+   网页端纯文本格式：「@昵称:原内容」 + 换行 + 15 个「- 」分隔 + 换行 + 正文；
+   二次引用就是整段再套一层「」——直接拼原消息的完整 content 即可。 */
+const QUOTE_SEP = '- - - - - - - - - - - - - - -';
+let replyTo = null;   // { mid, name, content }
+
+function buildQuote(r, body) {
+  const head = (r.name ? '@' + r.name + ':' : '') + r.content;
+  return '「' + head + '」\n' + QUOTE_SEP + '\n' + body;
+}
+
+function startReply(mid) {
+  const info = QUOTE_MAP.get(String(mid));
+  if (!info) return;
+  replyTo = { mid: String(mid), name: info.name, content: info.content };
+  $('replyName').textContent = info.name || '未知成员';
+  $('replyText').textContent = info.content.replace(/\s+/g, ' ').slice(0, 140);
+  $('replyBar').style.display = 'flex';
+  if (currentGroup) $('input').focus();
+}
+
+function cancelReply() {
+  replyTo = null;
+  $('replyBar').style.display = 'none';
+}
+
+async function sendMessage() {
+  const box = $('input');
+  const text = box.value.trim();
+  if (!text || !currentGroup || sending) return;
+  const gid = currentGroup;
+  const content = replyTo ? buildQuote(replyTo, text) : text;
+  sending = true;
+  syncComposer();
+  try {
+    const r = await fetch('/api/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group_id: gid, content })
+    });
+    let d = {};
+    try { d = await r.json(); } catch (_) {}
+    if (d.login === false) { showAuth('登录已失效'); return; }
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    box.value = '';
+    box.style.height = 'auto';
+    cancelReply();
+    box.focus();
+    // 自己刚发的这条立刻反映到左栏预览（别等推送帧，SSE 抖一下就会晚一拍）
+    refreshGroupList().catch(() => {});
+  } catch (e) {
+    alert('发送失败：' + e.message);
+  } finally {
+    sending = false;
+    syncComposer();
+  }
+}
+
+$('input').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  if (e.ctrlKey) {
+    // Ctrl+Enter 换行：textarea 默认不响应 Ctrl+Enter，手动插入
+    e.preventDefault();
+    const t = $('input');
+    const s = t.selectionStart, ep = t.selectionEnd;
+    t.value = t.value.slice(0, s) + '\n' + t.value.slice(ep);
+    t.selectionStart = t.selectionEnd = s + 1;
+    t.dispatchEvent(new Event('input'));   // 触发自适应高度
+  } else {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+$('input').addEventListener('input', () => {
+  const t = $('input');
+  t.style.height = 'auto';
+  const full = t.scrollHeight;
+  t.style.height = Math.min(full, 120) + 'px';
+  // 只有一行/未输入时不显示右侧上下箭头
+  t.style.overflowY = full > 120 ? 'auto' : 'hidden';
+});
+
+/* —— 发图片 ——
+   两个入口：把图片拖到窗口里松手，或在输入框里 Ctrl+V 粘贴。
+   图片以原始字节 POST 给本地服务（同一个源，不用绕 multipart），
+   服务端两步走：fileplatform/init + uploadx 拿 fid → send_message(media_type=1)。 */
+const IMG_MAX = 12 * 1024 * 1024;
+
+function imageFilesOf(list) {
+  return Array.from(list || []).filter(f => f && /^image\//i.test(f.type || ''));
+}
+
+async function sendImages(list) {
+  const files = imageFilesOf(list);
+  if (!files.length) return;
+  if (!currentGroup) { toast('先选择左侧会话'); return; }
+  const gid = currentGroup;
+  let ok = 0;
+  for (const f of files) {
+    if (f.size > IMG_MAX) { toast(`${f.name || '图片'} 超过 12MB，已跳过`); continue; }
+    toast(files.length > 1 ? `正在发送图片 ${ok + 1}/${files.length}…` : '正在发送图片…');
+    try {
+      const url = `/api/send_image?group_id=${encodeURIComponent(gid)}`
+                + `&name=${encodeURIComponent(f.name || 'image.png')}`;
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': f.type || 'application/octet-stream' },
+        body: f,
+      });
+      let d = {};
+      try { d = await r.json(); } catch (_) {}
+      if (d.login === false) { showAuth('登录已失效'); return; }
+      if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+      ok++;
+    } catch (e) {
+      toast('图片发送失败：' + e.message);
+    }
+  }
+  if (ok) {
+    toast(`已发送 ${ok} 张图片`);
+    loadGroups();
+    // 不 reload 消息区：服务端会把这条消息广播回来，在底部就自动接上，
+    // 翻着历史时靠底部气泡提示，别把人从原来的阅读位置弹走
+  }
+  if (currentGroup) $('input').focus();
+}
+
+/* 粘贴：剪贴板里有图片文件就发图，纯文本仍走原来的粘贴 */
+$('input').addEventListener('paste', e => {
+  const cd = e.clipboardData;
+  if (!cd) return;
+  const items = Array.from(cd.items || []).filter(it => it.kind === 'file');
+  const files = imageFilesOf(items.map(it => it.getAsFile()));
+  if (!files.length) return;
+  e.preventDefault();          // 别把文件名当成文字贴进输入框
+  sendImages(files);
+});
+
+/* 拖放：整个主区域都能接，松手前显示虚线提示 */
+const DROP_MAIN = document.querySelector('.main');
+let dragDepth = 0;
+
+function dragHasFiles(e) {
+  const t = e.dataTransfer && e.dataTransfer.types;
+  return !!t && Array.prototype.indexOf.call(t, 'Files') >= 0;
+}
+
+DROP_MAIN.addEventListener('dragenter', e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  DROP_MAIN.classList.add('dropping');
+});
+DROP_MAIN.addEventListener('dragover', e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+DROP_MAIN.addEventListener('dragleave', e => {
+  if (!dragHasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) DROP_MAIN.classList.remove('dropping');
+});
+DROP_MAIN.addEventListener('drop', e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  DROP_MAIN.classList.remove('dropping');
+  sendImages(e.dataTransfer.files);
+});
+// 拖到窗口别处时别让浏览器把文件当网页打开（会把整个界面顶掉）
+['dragover', 'drop'].forEach(t => document.addEventListener(t, e => {
+  if (dragHasFiles(e)) e.preventDefault();
+}));
+
+/* 折叠入口卡片的未读数 = 所有已折叠会话未读之和。
+   优先用前端实时维护的 unread map（推送会增量更新），缺失时回退 groupsCache 里的服务端现算值。 */
+function foldedUnreadSum() {
+  return foldedIds.reduce((sum, gid) => {
+    if (Object.prototype.hasOwnProperty.call(unread, gid)) return sum + (unread[gid] || 0);
+    const g = groupsCache.find(x => String(x.group_id) === String(gid));
+    return sum + (g ? (Number(g.unread) || 0) : 0);
+  }, 0);
+}
+
+function renderBadges() {
+  document.querySelectorAll('.group-item').forEach(el => {
+    const gid = el.dataset.gid;
+    const b = el.querySelector('.badge');
+    // 折叠入口不显示群主红气泡，未读气泡改为汇总值
+    const ob = el.querySelector('.badge-owner');
+    if (ob) ob.classList.remove('show');
+    const n = (el.dataset.folder === '1') ? foldedUnreadSum() : (unread[gid] || 0);
+    if (b) {
+      if (n > 0) { b.textContent = n > 99 ? '99+' : n; b.classList.add('show'); }
+      else b.classList.remove('show');
+    }
+    // 群主未读：红色气泡在灰色未读气泡左侧（可在右键菜单里按群关闭）。
+    // 折叠入口与私聊（卡片上有「私」标记）都不显示红气泡。
+    const on_ = (el.dataset.folder === '1' || el.querySelector('.gkind')) ? 0 :
+                (ownerAlertOff.includes(String(gid)) ? 0 : (ownerUnread[gid] || 0));
+    if (ob) {
+      if (on_ > 0) { ob.textContent = on_ > 99 ? '99+' : on_; ob.classList.add('show'); }
+      else ob.classList.remove('show');
+    }
+  });
+}
+
+function clearUnread(gid) {
+  const had = unread[gid];
+  delete unread[gid];
+  delete ownerUnread[gid];
+  renderBadges();
+  if (!had) return;
+  fetch('/api/read', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ group_id: gid })
+  }).catch(() => {});
+}
+
+/* —— 实时推送（服务端 SSE，一个请求挂着，有消息立刻到） —— */
+let unread = {};
+let ownerUnread = {};
+let groupsCache = [];
+let pendingNew = 0;
+let historyPos = null;   // 「回到历史消息」的锚点：{gid, mid}（跳最新前的视口顶条）
+let justJumped = false;  // 跳最新后的第一次触底滚动不算「手动回到底部」
+// 普通视图里向上翻出一大截后，也挂出底部气泡当「回到最新消息」的出口
+const BACK_TO_LATEST_ROWS = 100;
+let farAboveLatest = false;      // 视口下方还隔着 100 条以上消息
+let pillScrollQueued = false;    // rAF 节流，避免每帧都量 DOM
+let jumpingToLatest = false;     // 点气泡跳最新的过程中，别把气泡又挂回来
+let userScrolling = false;       // 用户主动翻动；引用跳转等程序滚动不算
+let userScrollTimer = null;
+let inContextView = false; // 当前是不是「按 mid 载入的前后文」视图（引用跳转/查看前后文），同步完成别刷掉它
+let ctxPaging = false;     // 该视图的翻页走「无限定游标」：不带 kw/date/sender 过滤条件，
+                           // 否则上翻只会命中零星几条，hasMore 立刻归零，视图卡死在那一屏
+let qbackMarks = new Map();  // targetMid -> { gid, fromMid }：本次运行里所有被引用跳转浏览过的消息（角标标识，关程序才清）
+let evtSrc = null;
+let streamSeen = false;   // 是否已收到过 hello：区分首次连接和断线重连（重连要跟库对账）
+let listTimer = null;     // 左栏兜底对账定时器：一分钟一次，防止丢帧导致预览长期停在旧消息
+
+/* 左栏兜底对账：推送理论上是实时的，但通道会断、队列会满，预览不能靠「等下一帧」自愈。
+   定时器只在窗口可见时跑，成本就是一次本地 /api/groups 查询。 */
+function startListWatch() {
+  if (listTimer) return;
+  listTimer = setInterval(() => {
+    if (!document.hidden) refreshGroupList().catch(() => {});
+  }, 60000);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { reconcileGroups(); }
+});
+
+function setRt(state, text) {
+  const p = $('rtPill');
+  p.className = 'rt-pill ' + state;
+  p.textContent = text;
+}
+
+function rtLabel(rt) {
+  if (!rt || !rt.connected) return '连接中';
+  return '在线';
+}
+
+function connectStream() {
+  if (evtSrc) evtSrc.close();
+  evtSrc = new EventSource('/api/stream');
+  evtSrc.onopen = () => setRt('off', '连接中');
+  evtSrc.onerror = () => setRt('off', '重连中');
+  evtSrc.onmessage = e => {
+    let d;
+    try { d = JSON.parse(e.data); } catch (_) { return; }
+    if (d.kind === 'hello') {
+      unread = d.unread || {};
+      ownerUnread = d.owner_unread || {};
+      setRt(d.realtime && d.realtime.connected ? 'on' : 'off', rtLabel(d.realtime));
+      renderBadges();
+      if (streamSeen) reconcileGroups();   // 断线重连：期间错过的推送不会再补发，直接以库为准对齐
+      streamSeen = true;
+      startListWatch();
+    } else if (d.kind === 'status') {
+      const on = !!(d.realtime && d.realtime.connected);
+      setRt(on ? 'on' : 'off', on ? rtLabel(d.realtime) : '重连中');
+    } else if (d.kind === 'message') {
+      onPushMessage(d);
+    } else if (d.kind === 'recall') {
+      onPushRecall(d);
+    }
+  };
+}
+
+function isNearBottom() {
+  const b = $('msgs');
+  return b.scrollHeight - b.scrollTop - b.clientHeight < 140;
+}
+
+/* —— 昵称搜索（文本输入 + 补全） ——
+   senderUid 才是真正参与查询的条件（/api/senders 的 uid）；
+   输入框文字只用来匹配现有名单里的昵称，匹配上才补全、才算筛选。 */
+let senderUid = '';
+let sendersCache = [];
+let senderHL = -1;
+
+function senderMatches() {
+  const t = $('sender').value.trim().toLowerCase();
+  if (!t) return [];
+  return sendersCache.filter(s => (s.name || '').toLowerCase().includes(t)).slice(0, 20);
+}
+
+function renderSenderList() {
+  const list = $('senderList');
+  const t = $('sender').value.trim().toLowerCase();
+  // 空输入（点开搜索框）：直接给名单前 20（按消息数排）；输入后按前缀/包含过滤
+  const items = t ? senderMatches() : sendersCache.slice(0, 20);
+  if (!items.length) { closeSenderList(); return; }
+  senderHL = 0;
+  list.innerHTML = items.map((s, i) =>
+    `<div class="sender-item${i === 0 ? ' hl' : ''}" data-uid="${esc(s.uid)}" data-name="${esc(s.name)}">
+       <span class="s-name">${esc(s.name)}</span><span class="s-cnt">${s.cnt}条</span></div>`).join('');
+  list.style.display = 'block';
+}
+
+function closeSenderList() {
+  const list = $('senderList');
+  if (list) { list.style.display = 'none'; list.innerHTML = ''; }
+  senderHL = -1;
+}
+
+/* 点下拉项 / 回车选中：把昵称补完进输入框，并记住 uid */
+function pickSender(uid, name) {
+  $('sender').value = name;
+  senderUid = String(uid);
+  closeSenderList();
+}
+
+/* 点「搜索」/回车：把输入文字解析成名单里的 uid。
+   精确同名优先；唯一包含命中也算；都对不上就视为不按人员筛（其余条件照常生效） */
+function resolveSender() {
+  const t = $('sender').value.trim();
+  if (!t) { senderUid = ''; return; }
+  if (senderUid) {
+    const sel = sendersCache.find(s => String(s.uid) === String(senderUid));
+    if (sel) return;                       // 之前已选中且名单没变
+    senderUid = '';
+  }
+  const exact = sendersCache.filter(s => s.name === t);
+  if (exact.length) { senderUid = String(exact[0].uid); return; }
+  const part = sendersCache.filter(s => (s.name || '').toLowerCase().includes(t.toLowerCase()));
+  if (part.length === 1) {
+    senderUid = String(part[0].uid);
+    $('sender').value = part[0].name;      // 顺手补全成完整昵称
+  } else {
+    senderUid = '';                        // 多个/零个命中：不按人员筛
+  }
+}
+
+$('sender').addEventListener('input', () => { senderUid = ''; renderSenderList(); });
+$('sender').addEventListener('focus', renderSenderList);
+$('sender').addEventListener('blur', () => setTimeout(closeSenderList, 150));
+$('sender').addEventListener('keydown', e => {
+  const list = $('senderList');
+  const open = list && list.style.display === 'block';
+  const items = open ? [...list.querySelectorAll('.sender-item')] : [];
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!items.length) return;
+    e.preventDefault();
+    senderHL = (senderHL + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+    items.forEach((el, i) => el.classList.toggle('hl', i === senderHL));
+    items[senderHL].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') {
+    if (open && items.length && senderHL >= 0) {
+      const el = items[senderHL];
+      pickSender(el.dataset.uid, el.dataset.name);
+    }
+    searchNow();
+  } else if (e.key === 'Escape') {
+    closeSenderList();
+  }
+});
+$('senderList').addEventListener('mousedown', e => {
+  const el = e.target.closest('.sender-item');
+  if (!el) return;
+  e.preventDefault();                      // 防 blur 先关掉下拉
+  pickSender(el.dataset.uid, el.dataset.name);
+  searchNow();
+});
+
+/* —— 微信支付二维码弹层（赞助作者） ——
+   二维码不再用图片文件，改为直接画矩阵。
+   内容：wxp://f2f0IcjVnRyBVegZvv6hiwA8k1ABR0R2B0VbKc-NNE_C_igYqevx6H9vr3K6oiKWnYrD
+   参数：QR Code / 纠错级别 Q / 版本 6（41x41），下方每行 41 位，1 = 黑块。
+   若要换收款码，改上面的内容后重新生成矩阵即可。 */
+const PAY_QR_MATRIX = `
+11111110011110010111110001100011001111111
+10000010110101111001011000001111101000001
+10111010010010110110101011100000101011101
+10111010101001100110001011011111001011101
+10111010111110110011101100111101001011101
+10000010010001110100100001100000101000001
+11111110101010101010101010101010101111111
+00000000110101001001100101100011100000000
+01011110111101001101101110110110011011010
+00101001110000100101010100100001001111110
+11011110011110010100001010110000111101000
+10101101100011111110100010111101011111000
+01101110110100111010101111000101101000001
+11111101110110101101001010101111011110100
+00110110000111001101010011010101100000001
+00001001101001010100000000011011110111100
+10010111010110011000011111001100110100010
+00110100100110001010101001000110100110000
+00010011110110100100111100010001001101001
+00001101011101001010111011110011001001101
+11100110101111010111011001110100011100101
+11110000100000001011101001011011010010010
+01010011110111110010101111011110111110100
+01011000011000000110110110011110010100000
+11100011111111100011000111001100001100010
+11110101100010100011101001011010101111011
+11101010011011111011100000010011001001001
+01000101011010010100101010111001000111111
+01010011110010010100001010010010000001000
+10011000110010001100011100100101010011010
+11110111111000110011111110010101100100011
+11101000001100011100010111000000111000101
+11101010110000001000000001101001111110011
+00000000111010010100100101000100100010111
+11111110000111110011101100111001101010100
+10000010100111010000001110110100100011000
+10111010101001010000010000001001111110111
+10111010100001100010101111011110010100100
+10111010011100101011000010011011010011101
+10000010111101101010010110101000011011101
+11111110010101111001101101000001111110100
+`;
+
+function renderPayQr() {
+  const host = $('payQr');
+  if (!host || host.dataset.ready) return;
+  const rows = PAY_QR_MATRIX.trim().split(/\s+/);
+  const n = rows.length;
+  let path = '';
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      if (rows[y][x] === '1') path += 'M' + x + ' ' + y + 'h1v1h-1Z';
+    }
+  }
+  const box = n + 4; // 四周各留 2 格静区
+  host.innerHTML = '<svg viewBox="-2 -2 ' + box + ' ' + box + '" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">' +
+    '<rect x="-2" y="-2" width="' + box + '" height="' + box + '" fill="#fff"/>' +
+    '<path d="' + path + '" fill="#000"/></svg>';
+  host.dataset.ready = '1';
+}
+
+function showPay() { renderPayQr(); $('payMask').style.display = 'flex'; }
+function closePay() { $('payMask').style.display = 'none'; }
+
+function hasFilter() {
+  return !!($('kw').value.trim() || $('date').value.trim() || senderUid);
+}
+
+function previewText(t) {
+  t = t || '';
+  const m = t.match(/^「([\s\S]+?)」\n[-\s\u2014\u2013]{5,}\n([\s\S]+)$/);
+  if (m) t = '[引用] ' + m[2];
+  // 列表预览是纯文本节点，放不了表情图，占位统一显示成 [表情]
+  return t.replace(EM_IMG_RE, '[表情]');
+}
+
+/* 实时收到「xxx 撤回了一条消息」：把屏幕上刚显示的那条原消息就地改成删除线。
+   刷新后由后端 revoked 标记统一处理，这里只是让当前视图立刻同步。 */
+function markRevokedInDom(sysMsg) {
+  if (!sysMsg || sysMsg.type !== 344) return;
+  const uid = String(sysMsg.sender_id || '');
+  const rows = Array.from(document.querySelectorAll('#msgs .msg-row'));
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r.dataset.uid !== uid || r.classList.contains('recalled')) continue;
+    const b = r.querySelector('.bubble');
+    if (!b) return;
+    r.classList.add('recalled');
+    if (!showRecalled) {
+      b.innerHTML = '<span class="txt revoked-hide">该消息已撤回</span>';
+      return;
+    }
+    if (!b.querySelector('.txt')) {
+      const span = document.createElement('span');
+      span.className = 'txt';
+      const tm = b.querySelector('.time');
+      Array.from(b.childNodes).forEach(n => { if (n !== tm) span.appendChild(n); });
+      b.insertBefore(span, b.firstChild);
+    }
+    return;
+  }
+}
+
+/* 「发出后立刻撤回」那种：服务端把原 mid 的本体就地改写成 344，mid 不变，
+   后端 upsert 判为「非新增」，旧代码直接 return 不广播 → 界面要重启才显示删除线。
+   现在后端补发 kind=recall，这里按 mid 精确找到那条原消息就地标记，不用
+   markRevokedInDom 那套「同人最近一条」去猜，避免标错同人的其他消息。 */
+function onPushRecall(d) {
+  if (d.unread) unread = d.unread;
+  if (d.owner_unread) ownerUnread = d.owner_unread;
+  renderBadges();
+  if (d.group_id !== currentGroup) return;   // 不在该群：切过去时会从库里读到标记
+  const row = document.querySelector(`#msgs .msg-row[data-mid="${cssEscId(d.mid)}"]`);
+  if (!row || row.classList.contains('revoked-orig')) return;
+  row.classList.add('recalled', 'revoked-orig');
+  const b = row.querySelector('.bubble');
+  if (!b) return;
+  if (!showRecalled) {
+    b.innerHTML = '<span class="txt revoked-hide">该消息已撤回</span>';
+    return;
+  }
+  if (!b.querySelector('.txt')) {
+    const span = document.createElement('span');
+    span.className = 'txt';
+    Array.from(b.childNodes).forEach(n => span.appendChild(n));
+    b.insertBefore(span, b.firstChild);
+  }
+}
+
+/* 视口顶部那条消息往下还剩多少条（只数真实消息行，sysline 是独立 div 不算）。
+   行按垂直顺序排列，二分找第一条底边仍在视口上沿以下的行。 */
+function rowsBelowViewport() {
+  const box = $('msgs');
+  const rows = box.querySelectorAll('.msg-row');
+  if (!rows.length) return 0;
+  const top = box.getBoundingClientRect().top;
+  let lo = 0, hi = rows.length - 1, idx = rows.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].getBoundingClientRect().bottom > top) {
+      idx = mid; hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return rows.length - idx;
+}
+
+/* 只有用户主动翻动（滚轮/触摸/翻页键）才更新「离最新多远」。
+   引用跳转、回到引用前、点气泡跳最新都是程序滚动，不该凭空挂出气泡。 */
+function markUserScroll() {
+  userScrolling = true;
+  clearTimeout(userScrollTimer);
+  userScrollTimer = setTimeout(() => { userScrolling = false; }, 300);
+}
+$('msgs').addEventListener('wheel', markUserScroll, { passive: true });
+$('msgs').addEventListener('touchmove', markUserScroll, { passive: true });
+document.addEventListener('keydown', ev => {
+  const t = ev.target && ev.target.tagName;
+  if (t === 'INPUT' || t === 'TEXTAREA') return;
+  if (ev.key === ' ' || ev.key === 'PageUp' || ev.key === 'PageDown' ||
+      ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'Home' || ev.key === 'End') {
+    markUserScroll();
+  }
+});
+
+function updatePillScrollState() {
+  // 定位视图有 hasNewer 管着；筛选结果和跳最新过程中不该冒出这个气泡
+  if (inContextView || hasFilter() || jumpingToLatest) {
+    farAboveLatest = false;
+    return;
+  }
+  // 程序滚动不改状态：连续点引用跳转时视口跑到历史里，也不该冒出这个气泡
+  if (!userScrolling) return;
+  farAboveLatest = rowsBelowViewport() > BACK_TO_LATEST_ROWS;
+}
+
+/* 滚动事件合并到下一帧再量 DOM，避免连续滚动时反复触发布局计算 */
+function queuePillUpdate() {
+  if (pillScrollQueued) return;
+  pillScrollQueued = true;
+  requestAnimationFrame(() => {
+    pillScrollQueued = false;
+    updatePillScrollState();
+    updateNewPill();
+  });
+}
+
+/* 底部那颗气泡只有一个，却能表达三种状态：「有 N 条新消息」「回到最新消息」和隐藏。
+   三者的动作完全一样（都通往最新），同时在场上只会自相矛盾，所以互斥：
+   进了定位视图先说「回到最新消息」；之后收到推送才换成「有 N 条新消息」顶替它；
+   普通视图里向上翻出 100 条以上也挂出「回到最新消息」。
+   所有改这颗气泡的地方都走这里，免得文案被别处覆盖成脏状态。 */
+function updateNewPill() {
+  const btn = $('newBtn');
+  if (pendingNew > 0) {
+    btn.textContent = `有 ${pendingNew} 条新消息`;
+    btn.style.display = 'block';
+  } else if (hasNewer || farAboveLatest) {
+    btn.textContent = '回到最新消息';
+    btn.style.display = 'block';
+  } else {
+    btn.style.display = 'none';
+  }
+}
+
+/* 属性选择器里的 mid 转义：mid 是纯数字，正常用不到，但别让脏数据把选择器拆开 */
+function cssEscId(v) {
+  return String(v == null ? '' : v).replace(/["\\]/g, '\\$&');
+}
+
+/* 把屏幕上已有的那条消息原地升级成「带附件的版本」。
+   场景：自己发图时，服务端推送帧可能先到（没带 fid）→ 先画成「[图片] 分享图片」，
+   随后接口回执再带 fid 广播一次；以前这里按 mid 又 append 一条或直接忽略，
+   占位文字就留在屏幕上了，非要重启让历史同步补 fid 才恢复正常。
+   返回 true 表示确实替换了某一行（调用方据此不再 append）。 */
+function upgradeRow(m) {
+  if (!(m.fids || m.media_url)) return false;
+  const row = $('msgs').querySelector(`.msg-row[data-mid="${cssEscId(m.msg_key)}"]`);
+  if (!row) return false;
+  // 已经是图 / 表情 / 视频的，不必再换（后到的旧版本反而会把图弄回去）
+  if (row.querySelector('.chat-img, .chat-sticker, .video-box')) return false;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = rowHtml(m, msgMeta(m), row.classList.contains('cont'), '');
+  const nr = tmp.firstElementChild;
+  if (!nr) return false;
+  row.replaceWith(nr);
+  return true;
+}
+
+function onPushMessage(d) {
+  const gid = d.group_id;
+  if (d.unread) unread = d.unread;
+  else unread[gid] = (unread[gid] || 0) + 1;
+  if (d.owner_unread) ownerUnread = d.owner_unread;
+  else {
+    // 兜底：推送帧没带 owner_unread 时按 sender 是否群主自行累加
+    // （入群通知长得像群主发言，类型上是 322 系统提示，用 isOwnerSpeech 排掉）
+    const g0 = groupsCache.find(x => x.group_id === gid);
+    if (g0 && d.msg && g0.owner && String(d.msg.sender_id) === String(g0.owner)
+        && isOwnerSpeech(d.msg)) {
+      ownerUnread[gid] = (ownerUnread[gid] || 0) + 1;
+    }
+  }
+  const g = groupsCache.find(x => x.group_id === gid);
+  if (!g) { loadGroups(); return; }
+  g.msg_count = (g.msg_count || 0) + 1;
+
+  const active = gid === currentGroup;
+  if (active) markRevokedInDom(d.msg);
+  if (active && isNearBottom() && !hasFilter() && !hasNewer && !pendingNew) {
+    const box = $('msgs');
+    // 同一条消息可能来两份：自己发的先有接口回执、后有服务端推送（或反过来）。
+    // 先到的那份若没带附件信息，会被画成「[图片] 分享图片」，而带 fid 的往往是后到
+    // ——之前就是这里按 mid 直接再 append，占位文字就一直留在屏幕上，重启才正常。
+    if (upgradeRow(d.msg)) {
+      newestMid = d.msg.msg_key;
+      clearUnread(gid);
+    } else if (box.querySelector(`.msg-row[data-mid="${cssEscId(d.msg.msg_key)}"]`)) {
+      // 已有同一 mid 且没有可升级的信息：不重复插一条
+      clearUnread(gid);
+    } else {
+      const empty = box.querySelector('.empty');
+      if (empty) empty.remove();
+      render([d.msg], '', 'append');
+      newestMid = d.msg.msg_key;
+      box.scrollTop = box.scrollHeight;
+      clearUnread(gid);          // 正在看这个群，直接标为已读（同时通知服务端）
+    }
+  } else if (active) {
+    // 不在底部：攒下未读，气泡换成「有 N 条新消息」顶替掉「回到最新消息」
+    pendingNew++;
+    updateNewPill();
+    // 人其实已经滚回底部了（只是中间攒着几条没载入）：顺手补齐，别让气泡一直挂着
+    if (isNearBottom() && !hasFilter() && !hasNewer) maybeLoadNewer(true);
+  }
+  const item = document.querySelector(`.group-item[data-gid="${gid}"]`);
+  if (d.msg) {
+    // 只接受「不更旧」的帧：断线补发、重复通知可能把一条旧消息送回来，
+    // 以前会无条件改写，左栏就被顶回到几小时前的预览和排序上。
+    const ts = Number(d.msg.sort_ts) || 0;
+    const cur = Number(g.last_msg_at) || 0;
+    if (!cur || ts >= cur) {
+      g.last_msg_at = ts || cur;   // 动态排序的依据（折叠会话在普通视图无卡片，但时间必须更新，
+                                   // 否则「已折叠会话」卡片无法按最新消息上浮）
+      // 系统提示只推时间和排序，预览保持最近一条真实聊天消息；
+      // 真实消息要同时回写缓存，否则 60 秒兜底会把 DOM 盖回旧预览
+      if (!msgMeta(d.msg).special) {
+        g.last_preview = previewText(d.msg.content).slice(0, 80);
+      }
+      // DOM 卡片存在才改文本：折叠会话在普通视图下没有卡片，但上面的缓存已更新
+      if (item) {
+        const gt = item.querySelector('.gtime');
+        if (gt) gt.textContent = fmtListTime(g.last_msg_at);
+        const pv = item.querySelector('.gprev');
+        if (pv && !msgMeta(d.msg).special) pv.textContent = g.last_preview;
+      }
+    }
+  }
+  renderBadges();
+  if (d.msg) resortGroupsDOM();        // 新消息让群上浮到应有位置
+}
+
+function jumpNew() {
+  pendingNew = 0;
+  hasNewer = false;
+  farAboveLatest = false;
+  jumpingToLatest = true;
+  updateNewPill();            // 立刻收起气泡，别等 load() 那一趟请求
+  // 跳到最新之前记住当前阅读位置（视口顶部那条消息），供「回到历史消息」用
+  historyPos = { gid: currentGroup, mid: topVisibleMid() };
+  load().finally(() => {
+    const b = $('msgs'); b.scrollTop = b.scrollHeight;
+    jumpingToLatest = false;
+    justJumped = true;
+    updateNewPill();
+    if (historyPos.mid) $('backBtn').style.display = 'block';
+  });
+}
+
+/* 「回到历史消息」：回到点气泡之前正在看的位置 */
+async function backToHistory() {
+  $('backBtn').style.display = 'none';
+  if (!historyPos || !historyPos.mid || historyPos.gid !== currentGroup) return;
+  const mid = historyPos.mid;
+  historyPos = null;
+  const msgs = await fetchJSON(
+    `/api/messages?group_id=${currentGroup}&around_mid=${mid}&limit=${PAGE * 2}`);
+  if (!msgs || !msgs.length) { toast('没有找到原来的阅读位置'); return; }
+  showContext(msgs, mid);
+  const row = document.querySelector(`#msgs [data-mid="${mid}"]`);
+  if (row) row.scrollIntoView({ block: 'start' });
+}
+
+/* 视口顶部（第一条可见）消息的 mid；没有可见行返回 null */
+function topVisibleMid() {
+  const box = $('msgs');
+  const rows = box.querySelectorAll('.msg-row, .sysline');
+  const br = box.getBoundingClientRect();
+  for (const r of rows) {
+    if (r.getBoundingClientRect().top >= br.top + 20) return r.dataset.mid || null;
+  }
+  return rows.length ? (rows[rows.length - 1].dataset.mid || null) : null;
+}
+
+function qs(beforeMid) {
+  const p = new URLSearchParams({ group_id: currentGroup });
+  if ($('kw').value.trim()) p.set('keyword', $('kw').value.trim());
+  if ($('date').value.trim()) p.set('date_from', $('date').value.trim()), p.set('date_to', $('date').value.trim());
+  if (senderUid) p.set('sender_id', senderUid);
+  p.set('limit', PAGE);
+  if (beforeMid) p.set('before_mid', beforeMid);   // 同网页版 max_mid：取比它更早的一页
+  return p.toString();
+}
+
+/* 定位视图（引用跳转 / 查看前后文）里的翻页参数：只带群和游标，不带搜索条件。
+   dir='newer' 取紧跟游标之后的一页（服务端按正序返回） */
+function ctxQS(mid, dir) {
+  const p = new URLSearchParams({ group_id: currentGroup, limit: PAGE });
+  if (mid) p.set(dir === 'newer' ? 'after_mid' : 'before_mid', mid);
+  return p.toString();
+}
+
+/* 进入「按 mid 定住」的定位视图：整体替换消息区，并重置上下两个翻页游标。
+   以前这里只记 oldestMid，视图最晚一条没记，滚到底就是尽头（无法下翻）。 */
+function showContext(msgs, anchorMid) {
+  inContextView = true;
+  ctxPaging = true;
+  render(msgs, '', false);
+  oldestMid = msgs.length ? msgs[0].msg_key : null;
+  newestMid = msgs.length ? msgs[msgs.length - 1].msg_key : null;
+  hasMore = true;
+  hasNewer = true;          // 视图之外仍有更晚的消息，允许向下翻
+  // 立即把锚点摆到视口中间。render 默认滚到切片末尾，而 flashRow 是平滑滚动，
+  // 中间那几帧会被当成「用户滚到底」直接多载一页（并把人带离上下文）
+  const anchor = anchorMid && document.querySelector(`#msgs [data-mid="${anchorMid}"]`);
+  if (anchor) anchor.scrollIntoView({ block: 'center' });
+  pendingNew = 0;
+  updateNewPill();            // 定位视图先说「回到最新消息」，别让上一次的未读数糊在这儿
+  if (newestMid) probeNewer(currentGroup, newestMid);
+}
+
+/* 定位视图进入后问一次服务端「游标之后还有没有更晚的消息」。
+   只拿它判断是不是已经到最新：气泡上的数字只算进入视图之后收到的推送，
+   所以锚点已是全群最后一条时要把「回到最新消息」收起，不能一直挂着骗人。
+   以前这里取 1 条探测，现在走统计接口，省得为了一条消息拉一整条记录。 */
+async function probeNewer(gid, cursor) {
+  try {
+    const p = new URLSearchParams({ group_id: gid, after_mid: cursor });
+    const r = await fetchJSON('/api/messages/count?' + p.toString());
+    // 期间换了群、或已经往下翻过一页：这次探测结果作废
+    if (currentGroup !== gid || String(newestMid) !== String(cursor)) return;
+    if ((r && r.count) > 0) return;      // 还有更晚的：留着「回到最新消息」当出口
+    hasNewer = false;
+    inContextView = false;
+    if (!pendingNew) updateNewPill();    // 这期间进了推送就让它显示条数
+  } catch (e) {
+    // 数不出来就保持「回到最新消息」，照样能点
+  }
+}
+
+/* 只给需要点明的类型贴标签。链接类（9/11/13/14）不再贴「链接」：
+   正文里就是可点击的链接本身，再贴一个方块标签是重复信息 */
+const MEDIA_TAG = { 1: '图片', 10: '视频', 15: '表情' };   // 5=文件：用附件卡片自带图标，不再贴标签
+
+function typeTag(m) {
+  if (m.recall) return '';
+  const t = MEDIA_TAG[m.media_type];
+  return t ? `<span class="tag">${t}</span>` : '';
+}
+
+function esc(s) { return (s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+/* —— 微博表情（[捂嘴哭] 这种）：网页版接口导出的名称→图片映射 ——
+   viewer/emojis.json：{ p: 名称, u: 图片地址, c: 分类, h: 是否热门 } */
+let EMOJIS = [];
+let EMOJI_MAP = {};
+async function loadEmojis() {
+  try {
+    const r = await fetch('emojis.json', { cache: 'force-cache' });
+    EMOJIS = await r.json();
+    EMOJI_MAP = {};
+    EMOJIS.forEach(e => { EMOJI_MAP[e.p] = e.u; });
+  } catch (e) { EMOJIS = []; EMOJI_MAP = {}; }
+}
+
+/* 微博新版「emimage」表情：正文里存的是 [/ee818a.png] 这种占位（多见于手机端发的
+   太阳、月亮、爱心等符号类表情），网页版按
+   https://img.t.sinajs.cn/t4/appstyle/expression/emimage/<code> 换成 <img>。
+   规则照抄网页版 convertEmoji（正则 /\[(\/[0-9a-z]+.png)\]/gi）。
+   占位后面常跟一个 U+FE0F（变体选择符），换成图片后是隐形字符，顺手吃掉。 */
+const EM_IMG_RE = /\[\/([0-9a-z]+\.png)\]\uFE0F?/gi;
+
+/* 把已转义的文本里的 [名称] 换成表情图 */
+function emojiText(html) {
+  if (!html || html.indexOf('[') < 0) return html;
+  let out = html.replace(EM_IMG_RE, (m, code) =>
+    `<img class="emo-img emo-img-ext" src="https://img.t.sinajs.cn/t4/appstyle/`
+    + `expression/emimage/${code}" alt="emoji" loading="lazy">`);
+  return out.replace(/\[[^\[\]\n]{1,12}\]/g, m => {
+    const u = EMOJI_MAP[m];
+    return u ? `<img class="emo-img" src="${u}" alt="${m}" loading="lazy">` : m;
+  });
+}
+
+/* —— 正文里的链接 ——
+   WebView 里 target=_blank 的行为不可靠（有的版本在内部开小窗、有的什么都不做），
+   所以统一拦下点击、交给本地服务调 webbrowser.open（= 系统默认浏览器）。 */
+/* 链接正文里遇到中文汉字就收尾：微博 t.cn 短链后面常紧跟中文正文且没有空格
+   （如 http://t.cn/AXQtNnQ5庄医生测试6.3），原来的否定字符集只排除了空白和中文标点、
+   没排除汉字，会把整段中文正文一路吞进链接。这里把常用 CJK 汉字区加进排除集。 */
+const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"'，。！？；：、（）【】《》「」\u3400-\u9fff\uf900-\ufaff]+/gi;
+const URL_TAIL = /[.,;:!?)\]}>'"]+$|&quot;$/;
+
+function linkHtml(raw) {
+  let url = raw, tail = '';
+  const m = url.match(URL_TAIL);
+  if (m && url.length > m[0].length) { tail = m[0]; url = url.slice(0, -tail.length); }
+  const href = /^www\./i.test(url) ? 'http://' + url : url;
+  return `<a class="ext-link" href="${href}" onclick="return openExt(event)">${url}</a>` + tail;
+}
+
+async function openExtUrl(url, ev) {
+  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  try {
+    const r = await fetch('/api/open_url?url=' + encodeURIComponent(url));
+    const d = await r.json().catch(() => ({}));
+    if (!d.ok) throw new Error(d.error || 'failed');
+  } catch (e) {
+    window.open(url, '_blank');   // 兜底：本地服务不可用时交给 WebView 自己
+  }
+}
+
+async function openExt(ev) {
+  ev.preventDefault();
+  ev.stopPropagation();      // 别惊动引用块的跳转点击
+  await openExtUrl(ev.currentTarget.getAttribute('href'), null);
+  return false;
+}
+
+/* —— 链接预览卡片 ——
+   只对「整条消息就是一个链接」的行（rowHtml 打的 .link-only）展开；
+   拉取成功后把气泡内容换成 标题/摘要/缩略图 卡片，点击仍走系统浏览器。
+   失败或关闭开关就保持原链接，不影响使用。
+   卡片上右键「仅显示链接」= 关掉下面的自动展开开关（同一套 restoreLinkCards）。 */
+function lpIconSvg() {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+    + 'stroke-linecap="round" stroke-linejoin="round">'
+    + '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>'
+    + '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+}
+function lpHost(u) {
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return '链接'; }
+}
+
+function lpCardClick(ev, el) {
+  ev.stopPropagation();
+  openExtUrl(el.getAttribute('data-url'), null);
+}
+
+/* 预览数据 → 卡片 HTML。首帧直出（msg.link_prev）与 hydrate 异步补齐共用这一套，
+   两处产出的 DOM 完全一致：右键「仅显示链接」、点击打开、缩略图防盗链降级都通用。
+   origUrl 是消息里的原链接，关掉卡片时据此还原。 */
+function linkCardHtml(d, origUrl) {
+  const url = d.url || origUrl || '';
+  const thumbSrc = d.image
+    ? '/api/link_thumb?url=' + encodeURIComponent(d.image)
+    : '';
+  const thumb = thumbSrc
+    ? `<img src="${esc(thumbSrc)}" alt="" loading="lazy" `
+      + `onerror="this.parentNode.innerHTML=lpIconSvg()">`
+    : lpIconSvg();
+  const title = d.title || lpHost(url);
+  const desc = d.desc || '';
+  const src = d.kind === 'weibo' ? '微博' : lpHost(url);
+  return `<div class="link-preview" data-url="${esc(url)}" data-orig="${esc(origUrl || url)}" `
+    + `onclick="lpCardClick(event, this)">`
+    + `<div class="lp-thumb">${thumb}</div><div class="lp-body">`
+    + `<div class="lp-title">${esc(title)}</div>`
+    + `<div class="lp-desc">${esc(desc)}</div></div>`
+    + `<div class="lp-src">${esc(src)}</div></div>`;
+}
+
+async function hydrateLinkCards() {
+  if (!linkPreviewOn) return;
+  const rows = Array.from(document.querySelectorAll('#msgs .msg-row.link-only:not([data-lp-done])'));
+  if (!rows.length) return;
+  const queue = rows.slice();
+  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (queue.length) await fillLinkCard(queue.shift());
+  });
+  await Promise.all(workers);
+}
+
+async function fillLinkCard(row) {
+  if (!row.isConnected || row.hasAttribute('data-lp-done')) return;
+  row.setAttribute('data-lp-done', '1');   // 先标记，避免并发/重渲染重复拉取
+  const bubble = row.querySelector('.bubble');
+  if (!bubble) return;
+  const origA = bubble.querySelector(':scope > .ext-link');
+  const origUrl = origA ? (origA.getAttribute('href') || '') : '';
+  const mid = row.getAttribute('data-mid') || '';
+  const gid = row.getAttribute('data-gid') || currentGroup || '';
+  if (!mid) return;
+  let d;
+  try {
+    d = await fetchJSON('/api/link_preview?gid=' + encodeURIComponent(gid)
+      + '&mid=' + encodeURIComponent(mid));
+  } catch (e) { return; }   // 拉取失败：保持原链接
+  if (!d || !d.ok || !row.isConnected) return;
+  // 与首帧直出共用同一套卡片 HTML，右键/点击/缩略图降级行为一致
+  bubble.innerHTML = linkCardHtml(d, origUrl);   // 点击由卡片内联 lpCardClick 处理
+  requestAnimationFrame(unifyBubbleWidths);
+}
+
+/* 一段已转义文本：先切链接，再在非链接片段上做表情/关键词高亮
+   （顺序很重要：先插标签再做正则替换，会把 <a href> 里的内容也改坏） */
+function highlight(text, kw) {
+  const s = esc(text || '');
+  const re = new RegExp(URL_RE.source, 'gi');
+  let out = '', last = 0, m;
+  while ((m = re.exec(s)) !== null) {
+    out += fmtInline(s.slice(last, m.index), kw) + linkHtml(m[0]);
+    last = m.index + m[0].length;
+  }
+  return out + fmtInline(s.slice(last), kw);
+}
+
+function fmtInline(seg, kw) {
+  let h = emojiText(seg);
+  if (!kw) return h;
+  return h.replace(new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'),
+                   m => `<mark>${m}</mark>`);
+}
+
+/* —— 表情选择面板 —— */
+let emoTab = 'hot';
+function buildEmojiPanel() {
+  const tabsEl = $('emoTabs'), gridEl = $('emoGrid');
+  if (!EMOJIS.length) {
+    gridEl.innerHTML = '<div class="empty" style="margin:18px 0;grid-column:1/-1">表情列表加载失败</div>';
+    return;
+  }
+  const cats = [];
+  EMOJIS.forEach(e => { if (e.c && !cats.includes(e.c)) cats.push(e.c); });
+  const tabs = [['hot', '默认']].concat(cats.map(c => [c, c]));
+  tabsEl.innerHTML = tabs.map(([k, label]) =>
+    `<span class="emo-tab${k === emoTab ? ' on' : ''}" data-k="${esc(k)}">${esc(label)}</span>`).join('');
+  tabsEl.querySelectorAll('.emo-tab').forEach(el => {
+    el.onclick = () => { emoTab = el.dataset.k; buildEmojiPanel(); };
+  });
+  /* 让当前分类保持可见（面板可能被翻过页） */
+  const act = tabsEl.querySelector('.emo-tab.on');
+  if (act) {
+    const tr = tabsEl.getBoundingClientRect(), ar = act.getBoundingClientRect();
+    if (ar.left < tr.left) tabsEl.scrollLeft -= (tr.left - ar.left) + 4;
+    else if (ar.right > tr.right) tabsEl.scrollLeft += (ar.right - tr.right) + 4;
+  }
+  updateEmoArrows();
+  const list = emoTab === 'hot' ? EMOJIS.filter(e => e.h) : EMOJIS.filter(e => e.c === emoTab);
+  gridEl.innerHTML = list.map(e =>
+    `<img src="${e.u}" data-p="${esc(e.p)}" alt="${esc(e.p)}" loading="lazy">`).join('');
+  gridEl.querySelectorAll('img').forEach(img => {
+    img.onclick = () => {
+      insertEmojiAtCursor(img.dataset.p);
+      const panel = $('emoPanel');
+      if (panel) panel.style.display = 'none';   // 选完就收起，不挡聊天区
+    };
+  });
+}
+
+/* 分类名单行显示：左右箭头翻页，到头/到尾自动置灰 */
+function updateEmoArrows() {
+  const t = $('emoTabs'), l = $('emoPgL'), r = $('emoPgR');
+  if (!t || !l || !r) return;
+  const max = t.scrollWidth - t.clientWidth;
+  l.disabled = t.scrollLeft <= 1;
+  r.disabled = max <= 1 || t.scrollLeft >= max - 1;
+}
+
+function pageEmoTabs(dir) {
+  const t = $('emoTabs');
+  if (!t) return;
+  const step = Math.max(60, t.clientWidth - 24);   // 留一点重叠，避免分类被整屏跳过
+  t.scrollBy({ left: dir * step, behavior: 'smooth' });
+}
+
+function toggleEmoji(ev) {
+  if (ev) ev.stopPropagation();
+  const p = $('emoPanel');
+  const show = p.style.display === 'none';
+  if (show && !p.dataset.built) {
+    buildEmojiPanel();
+    p.dataset.built = '1';
+    $('emoPgL').onclick = () => pageEmoTabs(-1);
+    $('emoPgR').onclick = () => pageEmoTabs(1);
+    $('emoTabs').onscroll = updateEmoArrows;
+  }
+  p.style.display = show ? 'block' : 'none';
+  if (show) updateEmoArrows();   // 面板可见后才有真实宽度
+}
+
+/* 在光标处插入表情文本，和手动打字完全一样（发送时就是 [名称]） */
+function insertEmojiAtCursor(txt) {
+  const t = $('input');
+  if (t.disabled) return;
+  const s = t.selectionStart ?? t.value.length;
+  const e = t.selectionEnd ?? t.value.length;
+  t.value = t.value.slice(0, s) + txt + t.value.slice(e);
+  const pos = s + txt.length;
+  t.focus();
+  t.setSelectionRange(pos, pos);
+  t.dispatchEvent(new Event('input'));   // 触发自动增高/按钮状态
+}
+
+document.addEventListener('click', e => {
+  const p = $('emoPanel');
+  if (p && p.style.display !== 'none' && !e.target.closest('.emo-wrap')) p.style.display = 'none';
+});
+
+/* —— 引用解析：微博的引用是纯文本模拟的 ——
+   网页端：「@昵称:被引用内容」\n- - - - -\n回复内容
+   移动端：「被引用内容」\n- - - - -\n回复内容   （最外层不带作者名）
+   二次引用会把整段（含它自己的「」和虚线）再套进一层「」，
+   所以找收尾括号必须按层级配对，不能直接 indexOf('」')。
+
+   两种端一律按「文本里有什么就画什么」渲染：
+   只有 @昵称:（带冒号，网页端补的作者标记）才剥出来当该层作者，
+   空格格式的 @昵称 通常是被引用原文里的真实提及，原样保留在正文里。
+   移动端某层没有作者名就先画淡灰「引用」占位，渲染完成后统一批量反查
+   本地库补作者名（见下方 fillQuoteNames）；查不到就保持占位，
+   要看原文点最外层的 ↑ 箭头跳过去即可。
+*/
+const QSEP = /^[-\u2014\u2013\s]{5,}$/;
+const QMAX_DEPTH = 4;
+
+function quoteCloseIdx(text, from) {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\u300c') depth++;
+    else if (c === '\u300d') { depth--; if (depth === 0) return i; }
+  }
+  return -1;
+}
+
+function splitQuote(text) {
+  if (!text || text[0] !== '\u300c') return null;
+  const idx = quoteCloseIdx(text, 0);
+  if (idx < 0) return null;
+  let rest = text.slice(idx + 1);
+  if (rest.startsWith('\n')) rest = rest.slice(1);
+  const lines = rest.split('\n');
+  if (!lines.length || !QSEP.test(lines[0] || '')) return null;
+  return { quoted: text.slice(1, idx), body: lines.slice(1).join('\n') };
+}
+
+function parseQuote(text, depth) {
+  const s = splitQuote(text);
+  if (!s) return null;
+  let quoted = s.quoted, body = s.body, qsender = '';
+  // 先剥掉「@昵称:」作者前缀，剩下的可能还是一整段引用
+  const m = quoted.match(/^@([^:：\n]{1,30})[:：]([\s\S]*)$/);
+  if (m) { qsender = m[1]; quoted = m[2]; }
+  const inner = ((depth || 0) < QMAX_DEPTH && quoted[0] === '\u300c')
+    ? parseQuote(quoted, (depth || 0) + 1) : null;
+  return { sender: qsender, text: quoted, body: body, inner: inner };
+}
+
+function quoteOf(m) {
+  if (m.recall || m.media_type === 1) return null;
+  return parseQuote(m.content || '');
+}
+
+function colorOf(key) {
+  key = String(key || '');
+  let h = 0;
+  for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 9973;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+
+function msgMeta(m) {
+  return {
+    uid: String(m.sender_id || m.sender || ''),
+    mine: !!(selfUid && String(m.sender_id || '') === selfUid),
+    special: !!(m.recall || m.type === 100 || m.type === 322 || m.type === 344
+                || m.sender_id === '5394206608'),  // 粉丝群官方机器人：防诈公告/获得标识/升级播报等，一律按系统提示渲染
+    day: (m.time_str || '').slice(0, 10),
+    ts: Number(m.sort_ts || 0),
+    quote: !!quoteOf(m),
+    // 被后来一条「xxx 撤回了一条消息」覆盖的原消息：内容保留但划删除线
+    revoked: !!(m.revoked && !m.recall),
+  };
+}
+
+/* 群主未读红气泡只数「群主说的话」：入群/退群通知（type 322）的发送者就是群主
+   （「群主同意 xxx 加入群」也是），但那是系统提示、不是发言，不能点亮红气泡。
+   服务端 owner_unread_counts() 里用同一条规则（按 type 过滤）。 */
+function isOwnerSpeech(m) {
+  return !!m && Number(m.type) !== 322;
+}
+
+/* —— 系统提示分类（设置面板里可按类隐藏，存 localStorage，只影响本机显示） ——
+   注意：m.recall 这个字段实际含义是「是不是系统提示」（后端 type=344 或 sub_type=101
+   都会置 1），新微博、群标识、升级、防诈公告全带它，所以不能拿它判断撤回类别，
+   必须先按 type/文案细分，否则「撤回提示」会把新微博等播报一起藏掉。 */
+function sysCategory(m) {
+  const c = m.content || '';
+  if (m.type === 344 || /撤回了一条消息|撤回了一条成员消息/.test(c)) return 'recall';
+  if (/谨防诈骗|诈骗|反诈/.test(c)) return 'fraud';                    // 官方机器人防诈公告
+  if (/升级至|升级到|升级为|等级提升|LV\s*\d/i.test(c)) return 'level';  // 恭喜 xx 升级至 LV6
+  if (/标识/.test(c)) return 'badge';                                 // 早鸟/百灵/夜猫等群标识播报
+  if (m.type === 322 || /加入了群|加入群聊|入群/.test(c)) return 'join'; // xxx 加入了群 / 同意入群
+  if (/新微博/.test(c)) return 'newpost';                             // 我发布了新微博，快来围观
+  return 'other';                                                    // 空降本群 / 成就解锁 / 社区规范
+}
+
+let hiddenSys = new Set();
+try { hiddenSys = new Set(JSON.parse(localStorage.getItem('wb_sys_hide') || '[]')); } catch (e) {}
+
+/* 7 类系统提示的显示名，与设置面板里 data-sys 的 7 个复选框一一对应；
+   会话区右键「屏蔽此类提示」直接复用它，避免两处文案漂移。 */
+const SYS_LABELS = {
+  newpost: '新微博提示', recall: '撤回提示', join: '入群 / 退群提示',
+  fraud: '诈骗提示', badge: '群标识播报', level: '升级信息', other: '其他官方提示'
+};
+
+/* 是否显示「已接收但对方已撤回」的原内容（默认显示；用户改过就记住） */
+let showRecalled = true;
+try {
+  const v = localStorage.getItem('wb_show_recalled');
+  if (v !== null) showRecalled = v === '1';
+} catch (e) {}
+
+/* 整条消息只有一个链接时是否自动展开预览卡片（默认开启；用户改过就记住） */
+let linkPreviewOn = true;
+try {
+  const v = localStorage.getItem('wb_link_preview');
+  if (v !== null) linkPreviewOn = v === '1';
+} catch (e) {}
+
+function openSettings() {
+  document.querySelectorAll('#settingsMask input[data-sys]').forEach(cb => {
+    cb.checked = hiddenSys.has(cb.dataset.sys);      // 默认全部不勾选 = 全部显示
+  });
+  const sr = $('showRecalled');
+  if (sr) sr.checked = showRecalled;
+  const lp = $('linkPreview');
+  if (lp) lp.checked = linkPreviewOn;
+  $('settingsMask').style.display = 'flex';
+}
+
+/* 把所有预览卡片还原成纯链接：设置里关闭、右键「仅显示链接」共用同一套，避免两处行为漂移 */
+function restoreLinkCards() {
+  document.querySelectorAll('#msgs .link-preview').forEach(card => {
+    const bubble = card.parentElement;
+    const url = card.getAttribute('data-orig') || card.getAttribute('data-url') || '';
+    if (bubble) bubble.innerHTML = linkHtml(url);
+  });
+  requestAnimationFrame(unifyBubbleWidths);
+}
+
+function onLinkPreviewToggle(cb) {
+  linkPreviewOn = cb.checked;
+  try { localStorage.setItem('wb_link_preview', linkPreviewOn ? '1' : '0'); } catch (e) {}
+  if (linkPreviewOn) {
+    // 之前关掉时卡片被还原成链接，但行上还留着 data-lp-done；
+    // 不清掉的话 hydrate 会跳过它们，重新打开就再也出不来卡片。
+    document.querySelectorAll('#msgs .msg-row.link-only[data-lp-done]')
+      .forEach(row => row.removeAttribute('data-lp-done'));
+    hydrateLinkCards();                 // 重新展开当前列表里的纯链接
+  } else {
+    restoreLinkCards();                 // 关掉：把所有卡片还原成原链接
+  }
+}
+
+/* 链接预览卡片上右键 → 「仅显示链接」。
+   点了等价于去设置里取消勾选「显示微博链接预览」：复选框、localStorage、当前列表三处一起同步
+   （与已撤回消息右键「不再显示撤回消息」同一套路）。 */
+function showLinkCardMenu(x, y) {
+  hideGroupMenu();
+  const menu = document.createElement('div');
+  menu.className = 'ctxmenu';
+  menu.innerHTML = '<div class="ctx-item" data-act="only-link">仅显示链接</div>';
+  menu.style.visibility = 'hidden';
+  document.body.appendChild(menu);
+  const mr = menu.getBoundingClientRect();       // 先量尺寸再定位，避免超出窗口
+  menu.style.left = Math.max(6, Math.min(x, window.innerWidth - mr.width - 8)) + 'px';
+  menu.style.top = Math.max(6, Math.min(y, window.innerHeight - mr.height - 8)) + 'px';
+  menu.style.visibility = '';
+  menu.addEventListener('click', ev => {
+    ev.stopPropagation();
+    if (!ev.target.closest('.ctx-item')) return;
+    hideGroupMenu();
+    hideLinkPreviews();
+  });
+}
+
+/* 右键「仅显示链接」的真正动作：关掉自动展开，卡片就地还原成原链接 */
+function hideLinkPreviews() {
+  linkPreviewOn = false;
+  try { localStorage.setItem('wb_link_preview', '0'); } catch (e) {}
+  const cb = $('linkPreview');
+  if (cb) cb.checked = false;
+  restoreLinkCards();
+  toast('已关闭链接预览：仅显示链接');
+}
+function closeSettings() { $('settingsMask').style.display = 'none'; }
+function maybeCloseSettings(e) { if (e.target === e.currentTarget) closeSettings(); }
+
+/* —— 界面风格：浅色 / 暗色，存 localStorage（首帧由 head 里的小脚本应用） —— */
+function applyTheme(t) {
+  const dark = t === 'dark';
+  if (dark) document.documentElement.dataset.theme = 'dark';
+  else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem('wb_theme', dark ? 'dark' : 'light'); } catch (e) {}
+}
+function toggleTheme() {
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+}
+
+/* —— 聊天配色：画笔选色，存 localStorage，首帧由 head 小脚本应用 —— */
+/* 每张色卡的预览色（固定用浅色值展示，跟当前明暗主题无关，便于一眼区分） */
+const PALETTES = [
+  { id: 'blue',   name: '雾蓝', mine: '#d3e9fb', bar: '#7fa3b3' },
+  { id: 'green',  name: '苔绿', mine: '#d9efdf', bar: '#7ba58c' },
+  { id: 'amber',  name: '暖橘', mine: '#fbe4d2', bar: '#cc9570' },
+  { id: 'purple', name: '藕紫', mine: '#e8e0f6', bar: '#9a8bb8' },
+  { id: 'teal',   name: '青碧', mine: '#d5edea', bar: '#6fa8a2' },
+  { id: 'gray',   name: '石墨', mine: '#e6e8eb', bar: '#9aa3ad' },
+];
+function currentPalette() {
+  return document.documentElement.dataset.palette || 'blue';
+}
+function applyPalette(id) {
+  if (!PALETTES.some(p => p.id === id)) return;
+  const root = document.documentElement;
+  if (id === 'blue') delete root.dataset.palette;   // 默认色不挂属性
+  else root.dataset.palette = id;
+  try { localStorage.setItem('wb_palette', id); } catch (e) {}
+  const panel = $('palettePanel');
+  if (panel) renderPaletteSwatches();
+  toast(`聊天配色已切换为「${PALETTES.find(p => p.id === id).name}」`);
+}
+function renderPaletteSwatches() {
+  const grid = $('paletteGrid');
+  if (!grid) return;
+  const cur = currentPalette();
+  grid.innerHTML = '';
+  PALETTES.forEach(p => {
+    const b = document.createElement('button');
+    b.className = 'palette-swatch' + (p.id === cur ? ' on' : '');
+    b.title = p.name;
+    b.style.setProperty('--sw-bar', p.bar);
+    b.innerHTML = `<span class="sw-mine" style="background:${p.mine}"></span>`;
+    b.onclick = ev => { ev.stopPropagation(); applyPalette(p.id); };
+    grid.appendChild(b);
+  });
+}
+function togglePalette(ev) {
+  const panel = $('palettePanel');
+  if (!panel) return;
+  if (ev) ev.stopPropagation();
+  const show = panel.style.display === 'none';
+  if (show) renderPaletteSwatches();
+  panel.style.display = show ? 'block' : 'none';
+}
+function hidePalette(ev) {
+  const panel = $('palettePanel');
+  if (panel && panel.style.display !== 'none' &&
+      (!ev || (!ev.target.closest('#palettePanel') && !ev.target.closest('#paletteBtn')))) {
+    panel.style.display = 'none';
+  }
+}
+
+/* 右键屏蔽时就地移除当前视图里该类系统提示，不重建列表 —— 视口天然不动。
+   load() 会重新拉最新一页，翻 older 出来的历史消息不在那一页里，锚点会失效，
+   所以右键这条路不重建，只在现有 DOM 上摘掉；下次 load/prepend 自然按 hiddenSys 过滤。 */
+function hideSysInPlace(cat) {
+  const box = $('msgs');
+  box.querySelectorAll(`.sysline[data-sys="${cat}"]`).forEach(el => el.remove());
+  // 某天的消息全被屏蔽时，清掉留下来的空日期分隔线
+  [...box.querySelectorAll('.day-divider')].forEach(d => {
+    let n = d.nextElementSibling, hasContent = false;
+    while (n && !n.classList.contains('day-divider')) {
+      if (n.classList.contains('msg-row') || n.classList.contains('sysline')) { hasContent = true; break; }
+      n = n.nextElementSibling;
+    }
+    if (!hasContent) d.remove();
+  });
+}
+
+/* 设置面板勾选与会话区右键共用：屏蔽 / 取消屏蔽某一类系统提示。
+   改完同步面板复选框状态；右键就地隐藏保持视口，设置面板仍走 load 重渲染。 */
+function setSysHidden(cat, hide, inPlace) {
+  if (hide) hiddenSys.add(cat); else hiddenSys.delete(cat);
+  try { localStorage.setItem('wb_sys_hide', JSON.stringify([...hiddenSys])); } catch (e) {}
+  const cb = document.querySelector(`#settingsMask input[data-sys="${cat}"]`);
+  if (cb) cb.checked = hide;
+  if (inPlace && hide) hideSysInPlace(cat);
+  else if (currentGroup) load();
+}
+
+function onSysToggle(cb) { setSysHidden(cb.dataset.sys, !!cb.checked); }
+
+/* 显示/隐藏已撤回内容（只管「原内容」，撤回提示行仍由上面的分类开关控制） */
+function onRecallToggle(cb) {
+  showRecalled = !!cb.checked;
+  try { localStorage.setItem('wb_show_recalled', showRecalled ? '1' : '0'); } catch (e) {}
+  if (currentGroup) load();
+}
+
+function isCont(prev, cur) {
+  if (!prev || !cur) return false;
+  if (prev.special || cur.special) return false;
+  if (prev.revoked || cur.revoked) return false;   // 撤回的内容单独成块
+  if (prev.uid !== cur.uid || prev.mine !== cur.mine) return false;
+  if (prev.day !== cur.day) return false;
+  if (prev.quote || cur.quote) return false;       // 中间有引用，打断分组
+  return Math.abs(cur.ts - prev.ts) <= 600;        // 间隔超 10 分钟另起一组
+}
+
+/* 引用块：逐层嵌套渲染。一个框代表「被引用的那条消息」：
+   框头 = 那条消息的作者（仅当文本带 @昵称: 前缀时才有，没有就用「引用」占位），
+   框体 = 它自己引用的内容（嵌套框）＋它自己的正文（inner.body，跟在嵌套框后面）。
+   最外层右上角给一个 ↑ 箭头，明确「可点击跳转到被引用处」。
+   data-q 存最外层被引用的原文，跳转时按去噪文本匹配。 */
+function quoteBlock(q, kw, depth) {
+  // data-q = 被引用消息的完整内容（整段，兜底用）；
+  // data-qb = 被引用消息自己的正文（有内层引用时取 inner.body，否则就是整段），
+  // 它只属于目标消息，是跳转匹配的首选查找键。
+  const outerBody = q.inner ? (q.inner.body || '') : q.text;
+  const click = depth === 0
+    ? ` data-q="${esc(q.text.slice(0, 600))}" data-qb="${esc(outerBody.slice(0, 300))}" onclick="jumpQuote(event)"` : '';
+  // 无名层（移动端引用不带 @昵称:）：记下被引用文本/正文，渲染后批量反查作者名
+  const dimAttr = q.sender ? '' :
+    ` data-qt="${esc(q.text.slice(0, 600))}" data-qb="${esc(outerBody.slice(0, 300))}"`;
+  const label = q.sender
+    ? `<b>${esc(q.sender)}</b>`
+    : '<b class="q-dim">\u5f15\u7528</b>';
+  const arrow = depth === 0
+    ? '<span class="q-arrow">'
+      + '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" stroke="none">'
+      + '<path d="M12 2 L21.5 12.5 L2.5 12.5 Z M8.5 12.5 h7 v7 h-7 Z"/></svg></span>' : '';
+  const head = `<div class="q-head">${label}</div>`;
+  let mid = '';
+  if (q.inner) {
+    mid = quoteBlock(q.inner, kw, depth + 1);
+    // 内层那条消息的正文：属于本层框，放在嵌套框后面
+    if (q.inner.body) mid += `<div class="qt q-body">${highlight(q.inner.body, kw)}</div>`;
+  } else {
+    mid = `<div class="qt">${highlight(q.text, kw)}</div>`;
+  }
+  const lv = Math.min(depth, 3);
+  return `<div class="quote lv${lv}"${click}${dimAttr}>${arrow}${head}${mid}</div>`;
+}
+
+/* —— 无名引用层补作者名 ——
+   移动端发出的引用不带 @昵称: 前缀，渲染时只有淡灰「引用」占位。
+   渲染完成后把这批无名层批量 POST 给服务端反查（走内存索引，纯本地库，
+   无微博请求）；查到的把占位换成作者显示名，查不到保持原样。 */
+const QNAME_CACHE = new Map();   // gid|mid|文本 → 显示名（本次运行内复用）
+let _qnTimer = null;
+
+function paintQuoteName(q, name) {
+  if (!name) return;                        // 查不到 → 保持「引用」占位
+  const b = q.querySelector('.q-dim');
+  if (!b) return;
+  b.textContent = name;
+  b.classList.remove('q-dim');
+}
+
+function scheduleQuoteNames() {
+  clearTimeout(_qnTimer);
+  _qnTimer = setTimeout(fillQuoteNames, 120);
+}
+
+async function fillQuoteNames() {
+  if (!currentGroup) return;
+  const els = [...$('msgs').querySelectorAll('.quote[data-qt] .q-dim')]
+    .map(b => b.closest('.quote'))
+    .filter(q => q && !q.dataset.qn);
+  if (!els.length) return;
+  const items = [], elOf = [];
+  els.forEach(q => {
+    const row = q.closest('.msg-row');
+    if (!row) return;
+    const key = currentGroup + '|' + row.dataset.mid + '|' + q.dataset.qt;
+    if (QNAME_CACHE.has(key)) { paintQuoteName(q, QNAME_CACHE.get(key)); return; }
+    q.dataset.qn = '1';                     // 在途标记，避免同一层重复请求
+    items.push({ mid: row.dataset.mid, t: q.dataset.qt, b: q.dataset.qb || '' });
+    elOf.push({ q, key });
+  });
+  if (!items.length) return;
+  try {
+    const r = await fetch('/api/quote_names', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gid: currentGroup, items })
+    });
+    const d = await r.json();
+    (d.names || []).forEach((name, i) => {
+      const e = elOf[i];
+      if (!e || !e.q.isConnected) return;
+      QNAME_CACHE.set(e.key, name || '');
+      paintQuoteName(e.q, name);
+    });
+  } catch (e) { /* 反查失败保持占位，不打扰浏览 */ }
+}
+
+// 渲染/追加/翻页/推送都会改动消息区，统一用观察器触发补名
+new MutationObserver(scheduleQuoteNames)
+  .observe($('msgs'), { childList: true, subtree: true });
+
+const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
+/* 时间前缀：今天 → ''；昨天 → '昨天'；前天及更早且在本周内 → '星期X'；更早 → 'MM-DD'
+   一周从周一开始（国内习惯）：本周一 00:00 及之后的算「本周」 */
+function dayLabel(dayStr) {
+  const p = String(dayStr || '').split('-').map(Number);
+  if (p.length < 3 || !p[0] || !p[1] || !p[2]) return '';
+  const n = new Date();
+  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  const that = new Date(p[0], p[1] - 1, p[2]);
+  const diff = Math.round((today - that) / 86400000);
+  if (diff <= 0) return '';                       // 今天（或时间异常的未来日期）不标注
+  if (diff === 1) return '昨天';
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  if (that >= monday) return '星期' + WEEK_CN[that.getDay()];
+  return String(p[1]).padStart(2, '0') + '-' + String(p[2]).padStart(2, '0');
+}
+
+function rowHtml(m, meta, cont, kw) {
+  const name = m.display_name || m.sender || '未知成员';
+  // 右键「引用」要用的原文（不含撤回/系统提示）
+  if (!m.recall) QUOTE_MAP.set(String(m.msg_key),
+    { name, content: m.content || '', ts: Number(m.sort_ts || 0) });
+  const color = colorOf(meta.uid || name);
+  const initial = esc(name.slice(0, 1));
+  // 时间：今天的只显示 时:分；昨天加「昨天」；前天及更早且在本周内显示「星期X」；
+  // 更早的显示 MM-DD（如 12-13），与时分之间空一个空格
+  const hm = (m.time_str || '').slice(11, 16);
+  const dl = dayLabel((m.time_str || '').slice(0, 10));
+  const t = dl ? dl + ' ' + hm : hm;
+  const q = quoteOf(m);
+  let inner = '';
+  // 有没有可解析的附件：单聊的图片/视频只有 att_ids（没有 mss fid），
+  // 这种就走文字（如「分享图片」），否则会挂一个必然失败的图片请求
+  const hasMedia = !!(m.fids || m.media_url);
+
+  if (q) {
+    inner += quoteBlock(q, kw, 0);
+    inner += highlight(q.body, kw);
+  } else if (m.media_type === 1 && hasMedia) {
+    const gid = m.group_id || currentGroup || '';
+    const src = `/api/media?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(m.msg_key)}&r=${MEDIA_REV}`;
+    inner = `<img class="chat-img" loading="lazy" src="${src}" alt="图片" `
+      + `onclick="openLightbox(this.src + '&kind=orig', event, this.src)" onerror="imgFail(this)" onload="onChatImg()">`;
+  } else if (m.media_type === 15 && hasMedia) {
+    // 动画表情：内容就是 "[动画表情]"，真正的图在服务端按需解析
+    const gid = m.group_id || currentGroup || '';
+    const src = `/api/media?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(m.msg_key)}&kind=sticker&r=${MEDIA_REV}`;
+    inner = `<img class="chat-sticker" loading="lazy" src="${src}" alt="动画表情" `
+      + `onclick="openLightbox(this.src + '&kind=orig', event, this.src)" onerror="stickerFail(this)" onload="onChatImg()">`;
+  } else if (m.media_type === 10 && hasMedia) {
+    // 视频：封面图 + 播放键，点开在浮层里播放原文件
+    const gid = m.group_id || currentGroup || '';
+    const q2 = `gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(m.msg_key)}`;
+    inner = `<div class="video-box" onclick="openVideo('${esc(gid)}','${esc(m.msg_key)}', event)">`
+      + `<img src="/api/media?${q2}&kind=cover&r=${MEDIA_REV}" alt="视频" loading="lazy"`
+      + ` onerror="videoFail(this)" onload="onChatImg()">`
+      + `<span class="video-play">▶</span><span class="video-tag">视频</span></div>`;
+  } else if (m.media_type === 5) {
+    // 文件消息：附件卡片。别人的文件/老消息库里没有 fid，保存时服务端按需补。
+    const gid = m.group_id || currentGroup || '';
+    const fname = m.content || '文件';
+    inner = `<div class="file-card" onclick="saveFile('${esc(gid)}','${esc(m.msg_key)}', event)">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="12" y1="12.5" x2="12" y2="17"/>
+        <polyline points="9.5 14.5 12 17 14.5 14.5"/>
+      </svg>
+      <div class="f-info">
+        <div class="f-name">${esc(fname)}</div>
+        <div class="f-sub">点击保存文件</div>
+      </div></div>`;
+  } else {
+    inner = highlight(m.content, kw);
+  }
+
+  const cls = ['msg-row'];
+  if (meta.mine) cls.push('mine');
+  if (cont) cls.push('cont'); else cls.push('grp-start');
+  // 文件消息（media_type 5）始终按附件卡片原样渲染：即便服务端把这条判成「已撤回」
+  // 也不划删除线、不套 .txt（截图里的横线和多余空隙就是 .txt + 撤回 padding 造成的）。
+  // 文件内容本身是附件卡片，划掉它既看不清也无法右键打开文件夹，没有意义。
+  const fileMsg = m.media_type === 5;
+  if (m.recall || (meta.revoked && !fileMsg)) cls.push('recalled');
+  if (meta.revoked && !fileMsg) cls.push('revoked-orig');   // 原始消息被撤回（区别于「撤回了一条消息」提示行）
+
+  if (m.recall && !fileMsg) {
+    // 撤回但保留原文时也走 highlight：否则表情占位会原样露出 /ee8xxx.png
+    inner = `<span class="txt">${highlight(m.content, kw)}</span>`;
+  } else if (meta.revoked && !fileMsg) {
+    if (!showRecalled) {
+      // 设置里关掉了「显示已撤回内容」：只留一句提示，不暴露原内容
+      inner = '<span class="txt revoked-hide">该消息已撤回</span>';
+    } else {
+      // 被撤回：保留原内容划删除线（图片消息没有可读文本，用占位符）
+      const shown = m.media_type === 1 ? '[\u56fe\u7247]' : inner;
+      inner = `<span class="txt">${shown}</span>`;
+    }
+  }
+
+  // 图片/动画表情/视频/文件都用 .has-img 气泡：内容在气泡里居中，
+  // 不按普通文字那样左贴 padding。文件消息即使没存 fid 也走这套（卡片本身可显示）。
+  const imgBubble = (m.media_type === 5
+    || ([1, 15, 10].includes(m.media_type) && hasMedia)) && !meta.revoked;
+  // 「整条消息就是一个链接」：直接看原文，不看 inner —— 搜索时链接里会被塞 <mark>，
+  // 用 DOM 结构判定会失效。这类行不按 66% 收窄，气泡按链接实际宽度撑开。
+  // 若后端随消息下发了命中的缓存预览（m.link_prev）且开关开着，首帧直接渲染卡片：
+  // 行上打 data-lp-done 让 hydrateLinkCards 跳过，避免「文字→卡片」那一下可见替换。
+  // 缓存未命中的消息没有 link_prev，仍是纯链接，交给 hydrateLinkCards 异步兜底。
+  let lpDone = false;
+  if (!q && !m.recall && !meta.revoked && !imgBubble) {
+    const c = String(m.content || '').trim();
+    const hits = c.match(URL_RE) || [];
+    if (hits.length === 1 && hits[0] === c) {
+      cls.push('link-only');
+      if (linkPreviewOn && m.link_prev && m.link_prev.ok) {
+        inner = linkCardHtml(m.link_prev, c);
+        lpDone = true;
+      }
+    }
+  }
+  return `<div class="${cls.join(' ')}" data-mid="${esc(m.msg_key)}" data-uid="${esc(meta.uid)}"`
+    + ` data-gid="${esc(m.group_id || currentGroup || '')}"${lpDone ? ' data-lp-done="1"' : ''}>
+    <div class="avatar${cont ? ' ghost' : ''}" style="background:${color}">${initial}</div>
+    <div class="col">
+      ${!cont ? `<div class="name" style="color:${color}">${esc(name)}</div>` : ''}
+      <div class="brow">
+        <div class="bubble${imgBubble ? ' has-img' : ''}">${(imgBubble || meta.revoked) ? '' : typeTag(m)}${inner}</div>
+        <span class="time">${esc(t)}</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function render(msgs, kw, mode) {
+  // mode: false 整体替换 | 'append' 底部追加 | 'prepend' 顶部插入（更早的历史）
+  const box = $('msgs');
+  // 设置里勾选隐藏的系统提示：渲染前整条剔除（日期分隔线也按过滤后的列表算，
+  // 某天消息全部被隐藏时不会留一根空分割线）
+  const shown = msgs.filter(m => {
+    const mt = msgMeta(m);
+    return !(mt.special && hiddenSys.has(sysCategory(m)));
+  });
+  if (mode !== 'append' && mode !== 'prepend' && !shown.length) {
+    box.innerHTML = '<div class="empty">没有匹配的消息</div>';
+    return;
+  }
+  if (mode !== 'append' && mode !== 'prepend') {
+    box.innerHTML = '';
+    tailMeta = null;
+    headMeta = null;
+  }
+
+  let lastDay = '';
+  if (mode === 'prepend') {
+    const first = box.querySelector('.day-divider span');
+    lastDay = first ? first.textContent : '';
+  } else if (mode === 'append') {
+    const all = box.querySelectorAll('.day-divider span');
+    lastDay = all.length ? all[all.length - 1].textContent : '';
+  }
+
+  // 隐藏的系统提示已在上面 shown 里剔除
+  let prevMeta = (mode === 'append') ? tailMeta : null;
+  let html = '';
+  shown.forEach(m => {
+    const day = (m.time_str || '').slice(0, 10) || '未知时间';
+    if (day !== lastDay) {
+      html += `<div class="day-divider"><span>${esc(day)}</span></div>`;
+      lastDay = day;
+    }
+    const meta = msgMeta(m);
+    if (meta.special) {
+      html += `<div class="sysline" data-mid="${esc(m.msg_key)}" data-sys="${sysCategory(m)}"><span>${highlight(m.content, kw)}</span></div>`;
+      prevMeta = meta;
+      return;
+    }
+    html += rowHtml(m, meta, isCont(prevMeta, meta), kw);
+    prevMeta = meta;
+  });
+
+  if (mode === 'prepend') {
+    const prevH = box.scrollHeight, prevTop = box.scrollTop;
+    box.insertAdjacentHTML('afterbegin', html);
+    // 保持视口停在原来的消息上，而不是跳到顶部
+    box.scrollTop = prevTop + (box.scrollHeight - prevH);
+    headMeta = shown.length ? msgMeta(shown[0]) : headMeta;
+  } else if (mode === 'append') {
+    box.insertAdjacentHTML('beforeend', html);
+    if (shown.length) {
+      // tailMeta 只记最后一条「非系统提示」消息：系统提示会强制打断分组
+      // （isCont 里 special 直接 false），若停在它上面，后续 SSE 追加的同人
+      // 消息首条会被迫另起一组，即使它们本来应该连成一组。
+      const lastNormal = [...shown].reverse().find(m => !msgMeta(m).special);
+      tailMeta = lastNormal ? msgMeta(lastNormal) : null;
+      if (!headMeta) headMeta = msgMeta(shown[0]);
+    }
+  } else {
+    box.insertAdjacentHTML('beforeend', html);
+    box.scrollTop = box.scrollHeight;   // 打开群 / 新搜索：直接看到最新
+    headMeta = shown.length ? msgMeta(shown[0]) : null;
+    const lastNormal = [...shown].reverse().find(m => !msgMeta(m).special);
+    tailMeta = lastNormal ? msgMeta(lastNormal) : null;
+  }
+  unifyBubbleWidths();
+  restoreQuoteBack();   // 「回到原来的位置」角标一直挂着，目标气泡重新渲染出来就补回去
+  hydrateLinkCards();   // 纯链接消息异步展开成预览卡片（开关关闭时内部直接返回）
+}
+
+/* —— 连发拼组统一底框宽度 ——
+   同人连发要拼成一整个大气泡：组内所有气泡（文字、引用、图片一律）统一到
+   组内最宽的那条的宽度，整块左右边缘对齐。
+   图片是懒加载的，onload 后会再校准一次（onChatImg）。 */
+function unifyBubbleWidths() {
+  const rows = Array.from(document.querySelectorAll('#msgs .msg-row'));
+  for (let i = 0; i < rows.length; ) {
+    let j = i + 1;
+    while (j < rows.length && rows[j].classList.contains('cont')) j++;
+    const group = rows.slice(i, j);
+    i = j;
+    // 量自然宽度必须回到默认的 66% 行宽下量：放开限制后长文本不再按 66% 折行，
+    // 会量出一个「更宽」的假自然宽度，把整组撑得比窗口还宽。
+    group.forEach(r => r.classList.remove('grp-unified'));
+    const bubbles = group.map(r => r.querySelector('.bubble')).filter(Boolean);
+    if (!bubbles.length) continue;
+    bubbles.forEach(b => { b.style.width = ''; });  // 先清掉旧宽度再测
+    // 单条消息保持内容自适应，只有「整条就是一个链接」那种要额外给余量（见下）
+    const onlyLink = bubbles.length === 1 && bubbles[0].querySelector(':scope > .ext-link');
+    if (group.length < 2 && !onlyLink) continue;
+    // 必须用小数宽度（getBoundingClientRect），不能用 offsetWidth：
+    // offsetWidth 是四舍五入的整数，组里最宽那条自然宽 165.172 会被写成 165px，
+    // 少 0.172px；而链接气泡的内容盒本来就贴死文字宽度（余量 0），
+    // 少这一点点就把末尾一个字符挤到第二行，屏幕上就是孤零零一个 a / H。
+    let max = 0;
+    bubbles.forEach(b => { max = Math.max(max, b.getBoundingClientRect().width); });
+    if (max <= 0) continue;
+    let w = Math.ceil(max) + 0.5;   // 向上取整再留 0.5px，组内每条都恒有余量
+    // 但也不能越过这一行真正能给的宽度（窗口很窄、组里又有 300px 大图时）
+    const avail = availBubbleWidth(group[0]);
+    if (avail > 0 && w > avail) w = Math.floor(avail) + 0.5;
+    // 先放开行宽限制，再写统一宽度：顺序反了会被 66% 先截一刀
+    group.forEach(r => r.classList.add('grp-unified'));
+    bubbles.forEach(b => { b.style.width = w + 'px'; });
+  }
+}
+
+/* 一行里气泡最多能占多宽：消息区宽 - 头像 - 头像间距 - 时间 - 时间间距 */
+function availBubbleWidth(row) {
+  const box = document.getElementById('msgs');
+  if (!box) return 0;
+  const cs = getComputedStyle(box);
+  let w = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const av = row.querySelector('.avatar');
+  if (av) w -= av.getBoundingClientRect().width + 8;   /* 8 = .msg-row 的 gap */
+  const t = row.querySelector('.time');
+  if (t) w -= t.getBoundingClientRect().width + 6;     /* 6 = .brow 的 gap */
+  return w;
+}
+
+function onChatImg() {
+  // 图片加载完成后真实宽度才确定，重算一次（多张图连发时会触发多次，代价可忽略）
+  requestAnimationFrame(unifyBubbleWidths);
+}
+
+let _rsTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(_rsTimer);
+  _rsTimer = setTimeout(unifyBubbleWidths, 150);
+});
+
+/* —— 引用跳转 / 大图 —— */
+/* 比对用的「去噪文本」：微博引用里混着 @昵称:、引用括号、虚线分隔，
+   两边都去掉这些装饰后做包含匹配才可靠。 */
+function normText(s) {
+  return String(s || '')
+    .replace(/@[^\s:：]{1,30}[:：]/g, '')
+    .replace(/[\u300c\u300d]/g, '')
+    .replace(/[-\u2014\u2013]/g, '')   // 虚线是「- - - -」带空格的，先按字符全清
+    .replace(/\s+/g, '');
+}
+
+/* —— 文件消息：保存到数据目录 file 文件夹（与 media 同级） ——
+   服务端先把文件按 fid 下载缓存（老消息没 fid 会先单条补），再复制到
+   data/file/，重名自动加序号。保存路径展示在 toast 里。 */
+async function saveFile(gid, mid, ev) {
+  ev && ev.stopPropagation();       // 别惊动引用块/行点击
+  const card = ev && ev.currentTarget;
+  if (card) card.classList.add('saving');
+  try {
+    const r = await fetch(`/api/save_file?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(mid)}`);
+    const d = await r.json().catch(() => ({}));
+    if (d.ok) {
+      const mb = d.size >= 1048576 ? (d.size / 1048576).toFixed(1) + ' MB'
+               : Math.max(1, Math.round(d.size / 1024)) + ' KB';
+      toast(`已保存到 file 文件夹：${d.name}（${mb}）`);
+    } else {
+      toast(`保存失败：${d.error || '未知错误'}`);
+    }
+  } catch (e) {
+    toast('保存失败：本地服务无响应');
+  }
+  if (card) card.classList.remove('saving');
+}
+
+/* —— 文件消息右键「打开文件夹」：用系统资源管理器定位到 data/file/，
+   若已保存过该文件则顺带选中它。 ——— */
+async function openFolder(mid) {
+  const gid = currentGroup || '';
+  try {
+    const r = await fetch(`/api/open_folder?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(mid)}`);
+    const d = await r.json().catch(() => ({}));
+    if (d.ok) {
+      toast(d.selected ? '已打开文件所在文件夹' : '已打开文件夹（该文件尚未保存）');
+    } else {
+      toast(`打开失败：${d.error || '未知错误'}`);
+    }
+  } catch (e) {
+    toast('打开失败：本地服务无响应');
+  }
+}
+
+let _toastTimer = null;
+/* —— 二次确认弹层（登出 / 清理）—— */
+let _confirmResolve = null;
+
+function askConfirm({ title, desc, okText, danger }) {
+  return new Promise(resolve => {
+    _confirmResolve = resolve;
+    $('confirmTitle').textContent = title;
+    $('confirmDesc').textContent = desc;
+    const ok = $('confirmOk');
+    ok.textContent = okText || '确定';
+    ok.className = danger ? 'danger' : '';
+    $('confirmMask').style.display = 'flex';
+  });
+}
+
+function closeConfirm(val) {
+  $('confirmMask').style.display = 'none';
+  const r = _confirmResolve;
+  _confirmResolve = null;
+  if (r) r(val);
+}
+
+function maybeCloseConfirm(ev) {
+  if (ev.target === $('confirmMask')) closeConfirm(false);
+}
+
+/* —— 登出 / 登出并清理 —— */
+async function doLogout(wipe) {
+  const ok1 = await askConfirm(wipe ? {
+    title: '登出并清理本机数据',
+    desc: '将删除登录凭证、全部聊天记录、图片和文件缓存。删除后无法恢复，需要重新扫码登录。',
+    okText: '删除并登出', danger: true,
+  } : {
+    title: '退出登录',
+    desc: '将删除本机的登录凭证，退出后需要重新扫码登录。已同步的聊天记录会保留。',
+    okText: '退出登录',
+  });
+  if (!ok1) return;
+
+  if (wipe) {
+    const ok2 = await askConfirm({
+      title: '再确认一次',
+      desc: '本机所有聊天记录将被永久删除，无法通过任何方式恢复。确定继续？',
+      okText: '确定删除', danger: true,
+    });
+    if (!ok2) return;
+  }
+
+  const btn = wipe ? $('logoutWipeBtn') : $('logoutBtn');
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '处理中…';
+  try {
+    const r = await fetch(wipe ? '/api/logout/wipe' : '/api/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(wipe ? { confirm: 'wipe' } : {}),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!d.ok) throw new Error(d.error || '操作失败');
+    toast(wipe ? '已登出并清理本机数据' : '已退出登录');
+    setTimeout(() => location.reload(), 700);
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = old;
+    toast('操作失败：' + (e.message || e));
+  }
+}
+
+function toast(msg) {
+  const el = $('toast');
+  if (!el) return;
+  el.classList.remove('act');     // 普通提示不能残留「点击刷新」的可点状态
+  el.onclick = null;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function flashRow(row) {
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.add('flash');
+  setTimeout(() => row.classList.remove('flash'), 1700);
+}
+
+/* 引用跳转成功后：在跳转到的这条消息 B 的气泡外侧右上角挂一个「回到原来的位置」
+   角标（跳转箭头旋转 180°）。角标是「这条消息被引用跳转浏览过」的视觉标识，
+   一直挂着（直到关程序）；点它回到当初跳转前的那条消息 A。 */
+function jumpToQuoted(targetRow, fromRow) {
+  flashRow(targetRow);
+  const fromMid = fromRow && fromRow.dataset ? fromRow.dataset.mid : null;
+  if (fromMid && targetRow && targetRow.dataset.mid !== fromMid) {
+    placeQuoteBack(targetRow, fromMid);
+  }
+}
+
+/* 在目标气泡上记录跳转来源并挂角标；多次跳转的角标并存，互不影响 */
+function placeQuoteBack(targetRow, fromMid) {
+  qbackMarks.set(String(targetRow.dataset.mid),
+                 { gid: currentGroup, fromMid: String(fromMid) });
+  attachQuoteBack(targetRow);
+}
+
+function attachQuoteBack(row) {
+  const bubble = row.querySelector('.bubble');
+  if (!bubble || bubble.querySelector('.qback-arrow')) return;
+  const info = qbackMarks.get(String(row.dataset.mid));
+  if (!info) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'qback-arrow';
+  btn.title = '回到引用前的位置';
+  btn.setAttribute('aria-label', '回到引用前的位置');
+  btn.innerHTML = '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" stroke="none">'
+    + '<path d="M12 2 L21.5 12.5 L2.5 12.5 Z M8.5 12.5 h7 v7 h-7 Z"/></svg>';
+  btn.addEventListener('click', ev => {
+    ev.stopPropagation();
+    backToQuoted(info.fromMid);
+  });
+  bubble.appendChild(btn);
+  row.classList.add('qback-host');
+}
+
+/* 渲染后把本会话所有还挂着的角标补回各自的目标气泡上（render 末尾统一调用）。
+   角标一旦产生一直保留（直到关程序），切群/搜索/点返回都不清，
+   目标消息重新渲染出来时角标自动跟着回来。 */
+function restoreQuoteBack() {
+  if (!qbackMarks.size) return;
+  document.querySelectorAll('#msgs .msg-row').forEach(row => {
+    const info = qbackMarks.get(String(row.dataset.mid));
+    if (info && info.gid === currentGroup) attachQuoteBack(row);
+  });
+}
+
+/* 回到引用跳转前所在的那条消息（fromMid = 点角标的那条消息的跳转来源） */
+async function backToQuoted(fromMid) {
+  if (!fromMid || !currentGroup) return;
+  let row = document.querySelector(`#msgs [data-mid="${fromMid}"]`);
+  if (row) { flashRow(row); return; }
+  // 跳转时整页替换过（目标在更早的历史里），按 around_mid 把来源消息前后一起载回来
+  const msgs = await fetchJSON(
+    `/api/messages?group_id=${currentGroup}&around_mid=${fromMid}&limit=${PAGE * 2}`);
+  if (!msgs || !msgs.length) { toast('没能回到原来的位置'); return; }
+  showContext(msgs, fromMid);
+  row = document.querySelector(`#msgs [data-mid="${fromMid}"]`);
+  if (row) flashRow(row);
+}
+
+/* 搜索结果里右键「查看前后文」：清掉三个搜索条件，按 around_mid 把这条消息
+   前后的原始上下文载回来（并定位闪烁）。搜索结果是零散命中的，只有回到原文
+   所在的连续对话里，才看得懂这句话是在说什么。 */
+async function viewContext(mid) {
+  if (!mid || !currentGroup) return;
+  $('kw').value = '';
+  $('date').value = '';
+  $('sender').value = '';
+  senderUid = '';
+  closeSenderList();
+  closeCal();
+  const msgs = await fetchJSON(
+    `/api/messages?group_id=${currentGroup}&around_mid=${mid}&limit=${PAGE * 2}`);
+  if (!msgs || !msgs.length) { toast('没能定位到这条消息'); return; }
+  showContext(msgs, mid);
+  const row = document.querySelector(`#msgs [data-mid="${mid}"]`);
+  if (row) flashRow(row);
+  else toast('已载入附近的消息，但这条被隐藏了');
+}
+
+function jumpQuote(ev) {
+  if (ev) ev.stopPropagation();
+  const el = (ev && ev.currentTarget) || (ev && ev.target);
+  const raw = normText(el && el.getAttribute ? el.getAttribute('data-q') : '');
+  if (raw.length < 2) return;
+  // 卡片类占位引用（被引用的是图片/链接/微博卡等，无正文可匹配）：
+  // 直接提示，不做文本查找——这些词太短，拿去匹配必然误命中
+  if (['图片','链接','微博','动画表情','视频','文件','语音','文章','音乐','位置'].includes(raw)) {
+    toast('引用无法定位'); return;
+  }
+  // 外层正文键：被引用消息自己的发言（去掉表情码后非空才启用）
+  const bodyRaw = normText(el.getAttribute('data-qb') || '');
+  const bodyOK = bodyRaw.length >= 4 && bodyRaw.replace(/\[[^\[\]]{1,12}\]/g, '').trim().length > 0;
+  const rows = Array.from(document.querySelectorAll('#msgs .msg-row'));
+  const host = (el && el.closest) ? el.closest('.msg-row') : null;
+  const at = host ? rows.indexOf(host) : rows.length;
+  // 被引用的必定是更早的消息：只往前找，已加载范围内没有就交给服务端全库查，
+  // 绝不回头扫锚点之后的行（后面消息的嵌套引用里也可能含有同样的文本，会误命中）
+  const order = [];
+  for (let i = at - 1; i >= 0; i--) order.push(rows[i]);
+  // 依次用「整段 → 前 24 字 → 前 10 字」尝试，越短越容易命中但越可能误中
+  const needles = [raw.slice(0, 60), raw.slice(0, 24), raw.slice(0, 10)]
+    .filter((n, i, a) => n.length >= 4 && a.indexOf(n) === i);
+  const bodyNeedles = bodyOK
+    ? [bodyRaw.slice(0, 60), bodyRaw.slice(0, 24), bodyRaw.slice(0, 10)]
+      .filter((n, i, a) => n.length >= 4 && a.indexOf(n) === i) : [];
+  // 预先算好每行的两种文本：仅正文（去掉嵌套引用块）和全文。
+  // 匹配顺序：①外层正文键（只比正文，唯一性最强）→ ②整段精确 → ③截短针。
+  // 多层引用时整段的前半段是最内层原文，所以整段比必须在截短针之前。
+  const texts = order.map(r => {
+    const b = r.querySelector('.bubble');
+    if (!b) return null;
+    const clone = b.cloneNode(true);
+    clone.querySelectorAll('.quote').forEach(q => q.remove());
+    return [r, normText(clone.textContent), normText(b.textContent)];
+  });
+  if (bodyOK) {
+    for (const t of texts) {
+      if (t && t[1].includes(bodyRaw)) { jumpToQuoted(t[0], host); return; }
+    }
+    for (const n of bodyNeedles) {
+      for (const t of texts) {
+        if (t && t[1].includes(n)) { jumpToQuoted(t[0], host); return; }
+      }
+    }
+  }
+  if (raw.length >= 4) {
+    for (const t of texts) {
+      if (t && t[2].includes(raw)) { jumpToQuoted(t[0], host); return; }
+    }
+  }
+  for (const bodyOnly of [true, false]) {
+    for (const n of needles) {
+      for (const t of texts) {
+        if (!t) continue;
+        if ((bodyOnly ? t[1] : t[2]).includes(n)) { jumpToQuoted(t[0], host); return; }
+      }
+    }
+  }
+  // 已加载范围内没有 → 问服务端，在全库（含未加载的历史）里按归一化文本匹配
+  serverJump(el, host);
+}
+
+let _jumping = false;
+async function serverJump(el, host) {
+  if (_jumping) return;
+  const rawQ = (el && el.getAttribute ? el.getAttribute('data-q') : '') || '';
+  // 2~3 字的短引用（如「王姐」）DOM 扫描不认，交给服务端短文本兜底：
+  // 只在锚点前 30 分钟 / 500 条内找最近一条正文命中。
+  if (rawQ.length < 2) { toast('引用无法定位'); return; }
+  _jumping = true;
+  try {
+    const p = new URLSearchParams({ gid: currentGroup, text: rawQ, body: (el.getAttribute('data-qb') || '').slice(0, 300) });
+    if (host && host.dataset.mid) p.set('mid', host.dataset.mid);
+    const r = await fetchJSON('/api/quote_target?' + p.toString());
+    if (!r || !r.mid) { toast('没能在群历史里匹配到被引用的消息'); return; }
+    const hit = String(r.mid);
+    const sel = `#msgs [data-mid="${hit}"]`;
+    let row = document.querySelector(sel);
+    if (row) { jumpToQuoted(row, host); return; }
+    // 目标不在当前视图：加载它前后各一段，替换整个消息区再定位
+    const msgs = await fetchJSON(`/api/messages?group_id=${currentGroup}&around_mid=${hit}&limit=${PAGE * 2}`);
+    if (!msgs || !msgs.length) { toast('目标消息似乎已不在本地库中'); return; }
+    // 和另外三个入口保持一致：标记为定位视图，否则同步一完成 pollSync 会 load()
+    // 把这里刷回最新一页，跳转白做
+    showContext(msgs, hit);
+    row = document.querySelector(sel);
+    if (row) { jumpToQuoted(row, host); } else toast('已跳转到目标消息附近');
+  } finally {
+    _jumping = false;
+  }
+}
+
+/* 点开大图。
+   src 给的是「原图」地址（服务端 kind=orig，走 msget 取整张）：
+   微博的 600px 缩略图会把长宽比夹进 5:12~12:5 后中心裁剪，超宽横条和超长截图
+   在气泡里看到的都只是一截，点开必须换整图。
+   fallback 是气泡里那张缩略图：原图取不到（老消息没 fid 等）就退回去，别开个白板。 */
+function openLightbox(src, ev, fallback) {
+  if (ev) ev.stopPropagation();
+  stopLbVideo();
+  const img = $('lightboxImg');
+  img.className = '';
+  img.onload = () => {
+    if (img.naturalWidth) {
+      // 超长图不压进一屏（那样只剩一条），按宽度铺满、上下滚动看全
+      img.classList.toggle('tall', img.naturalHeight / img.naturalWidth > 2.2);
+    }
+  };
+  img.onerror = () => {
+    if (fallback && img.getAttribute('src') !== fallback) {
+      img.src = fallback;
+    } else {
+      img.onerror = null;
+    }
+  };
+  img.style.display = '';
+  img.src = src;
+  $('lightbox').classList.add('show');
+  $('lightbox').scrollTop = 0;
+}
+
+/* 视频：浮层里直接播放原文件（服务端按 Range 流式返回） */
+function openVideo(gid, mid, ev) {
+  if (ev) ev.stopPropagation();
+  stopLbVideo();
+  const lb = $('lightbox');
+  $('lightboxImg').style.display = 'none';
+  $('lightboxImg').src = '';
+  const v = document.createElement('video');
+  v.className = 'lb-video';
+  v.src = `/api/media?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(mid)}&kind=video`;
+  v.controls = true;
+  v.autoplay = true;
+  v.playsInline = true;
+  v.onclick = e => e.stopPropagation();     // 点播放器不要关浮层
+  v.onerror = () => toast('视频加载失败');
+  lb.appendChild(v);
+  lb.classList.add('show');
+}
+
+function stopLbVideo() {
+  document.querySelectorAll('#lightbox video').forEach(v => {
+    try { v.pause(); } catch (e) {}
+    v.src = '';
+    v.remove();
+  });
+  $('lightboxImg').style.display = '';
+}
+
+function imgFail(img) {
+  const d = document.createElement('div');
+  d.className = 'img-fail';
+  d.textContent = '图片加载失败';
+  if (img.replaceWith) img.replaceWith(d); else img.parentNode.replaceChild(d, img);
+}
+
+/* 表情图片挂了就显示占位文字（不要整块消失） */
+function stickerFail(img) {
+  const d = document.createElement('div');
+  d.className = 'img-fail';
+  d.textContent = '[动画表情]';
+  if (img.replaceWith) img.replaceWith(d); else img.parentNode.replaceChild(d, img);
+}
+
+function videoFail(img) {
+  const box = img.closest ? img.closest('.video-box') : null;
+  const d = document.createElement('div');
+  d.className = 'img-fail';
+  d.textContent = '视频加载失败';
+  if (box) box.replaceWith(d); else if (img.replaceWith) img.replaceWith(d);
+}
+
+function closeLightbox() {
+  $('lightbox').classList.remove('show');
+  stopLbVideo();
+  $('lightboxImg').src = '';
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeLightbox();
+});
+
+/* 清空搜索栏三个条件并恢复默认列表（关键词 / 时间 / 昵称） */
+function clearSearch() {
+  $('kw').value = '';
+  $('date').value = '';
+  $('sender').value = '';
+  senderUid = '';
+  closeSenderList();
+  closeCal();
+  load();
+}
+
+/* 点「搜索」/输入框回车：换了过滤条件，引用跳转锚点已不在当前视图范围内 */
+function searchNow() {
+  closeCal();
+  resolveSender();     // 把昵称输入解析成 uid（只认现有名单里的昵称）
+  load();
+}
+
+async function load() {
+  if (!currentGroup) return;
+  inContextView = false;   // 正常列表视图（含搜索结果）
+  ctxPaging = false;
+  oldestMid = null;
+  newestMid = null;
+  hasMore = true;
+  hasNewer = false;        // 取的就是本地最新一页，没得往下翻
+  pendingNew = 0;
+  farAboveLatest = false;
+  updateNewPill();
+  const kw = $('kw').value.trim();
+  const msgs = await fetchJSON('/api/messages?' + qs());
+  // 服务端按「最新优先」取一页，界面仍按时间正序展示
+  render(msgs.slice().reverse(), kw, false);
+  if (msgs.length) oldestMid = msgs[msgs.length - 1].msg_key;
+  if (msgs.length) newestMid = msgs[0].msg_key;
+  hasMore = msgs.length >= PAGE;
+  const senders = await fetchJSON('/api/senders?group_id=' + currentGroup);
+  sendersCache = senders || [];
+  // 换群/名单刷新后，已选 uid 若不在当前名单里就清掉（文本输入留着无妨）
+  if (senderUid && !sendersCache.some(s => String(s.uid) === String(senderUid))) {
+    senderUid = '';
+    $('sender').value = '';
+  }
+}
+
+// 滚动到顶自动加载更早的一页（同网页版：滚到顶 → count=20、max_mid=当前最早 mid）
+async function maybeLoadOlder() {
+  if (!currentGroup || !hasMore || loadingOlder) return;
+  loadingOlder = true;
+  try {
+    const ctx = ctxPaging;
+    const url = '/api/messages?' + (ctx ? ctxQS(oldestMid, 'older') : qs(oldestMid));
+    const msgs = await fetchJSON(url);
+    if (msgs.length) {
+      render(msgs.slice().reverse(), ctx ? '' : $('kw').value.trim(), 'prepend');
+      oldestMid = msgs[msgs.length - 1].msg_key;
+      if (!newestMid) newestMid = msgs[0].msg_key;
+    }
+    hasMore = msgs.length >= PAGE;
+  } finally {
+    loadingOlder = false;
+    // 新 prepend 的行改变了「离最新还有多远」，立刻重算气泡
+    updatePillScrollState();
+    updateNewPill();
+    // 快速滚动时可能已经又顶到上沿，继续接着加载
+    if ($('msgs').scrollTop < 40 && hasMore) maybeLoadOlder();
+  }
+}
+
+// 滚动到底自动加载更晚的一页。定位视图只载入锚点前后各一段（PAGE*2 条），
+// 以前没有这个方向，滚到底就是尽头，用户被卡在中间翻不下去。
+// force：普通视图里补「攒下的未读」时用（此时 hasNewer 还是 false，但确实有没载入的）
+async function maybeLoadNewer(force) {
+  if (!currentGroup || loadingNewer || !newestMid) return;
+  if (!hasNewer && !force) return;
+  loadingNewer = true;
+  try {
+    const msgs = await fetchJSON('/api/messages?' + ctxQS(newestMid, 'newer'));
+    if (msgs.length) {
+      render(msgs, '', 'append');        // 服务端已按时间正序返回，直接接着往下拼
+      newestMid = msgs[msgs.length - 1].msg_key;
+      pendingNew = Math.max(0, pendingNew - msgs.length);   // 攒下的推送被这页带进来了
+    }
+    hasNewer = msgs.length >= PAGE;
+    if (!hasNewer) {
+      // 已经追到最新一页：视图重新「活着」，同步完成可以正常刷新了；
+      // 未读清零，气泡收起（现在就在最新处，没有更晚的消息可回）
+      inContextView = false;
+      pendingNew = 0;
+    }
+    updateNewPill();
+  } finally {
+    loadingNewer = false;
+    // 一页不够铺满视口时继续取，避免停在半屏
+    if (hasNewer && isNearBottom()) maybeLoadNewer();
+  }
+}
+
+$('msgs').addEventListener('scroll', () => {
+  const box = $('msgs');
+  if (box.scrollTop < 40) maybeLoadOlder();
+  else if (isNearBottom()) maybeLoadNewer();
+  // 向上翻出 100 条以上也挂「回到最新消息」；滚回底部后自动收起
+  queuePillUpdate();
+  // 「回到历史消息」气泡：手动滚回底部（自己翻到最新了）就自动收起
+  if (justJumped) {
+    if (isNearBottom()) justJumped = false;
+  } else if ($('backBtn').style.display !== 'none' && isNearBottom()) {
+    $('backBtn').style.display = 'none';
+    historyPos = null;
+  }
+});
+
+/* —— 同步 —— */
+let syncTimer = null;
+let lastSyncPhase = null;
+let lastListSync = 0;        // 上次就地重刷左栏的时间（限流用）
+let syncBarOn = false;       // 进度条是否挂出来了（只有手动同步会挂）
+let syncBarHide = null;
+
+/* —— 手动同步的进度条 ——
+   启动时的自动同步不显示（拉得很快，常驻一条只会吵）；只有点「完全同步本会话」
+   补历史时才出现，跑完/失败后停几秒自动收起。 */
+function fmtDur(sec) {
+  sec = Math.max(0, sec | 0);
+  if (sec < 60) return `${sec} 秒`;
+  const m = Math.floor(sec / 60);
+  return m < 60 ? `${m} 分 ${sec % 60} 秒` : `${Math.floor(m / 60)} 时 ${m % 60} 分`;
+}
+/* 补历史进度条上显示「同步到哪了」：unix 秒 → YYYY-MM-DD HH:MM */
+function fmtWhen(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+       + '-' + String(d.getDate()).padStart(2, '0') + ' '
+       + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function openSyncBar(label) {
+  clearTimeout(syncBarHide);
+  syncBarOn = true;
+  $('syncBar').classList.remove('failed');
+  $('sbLabel').textContent = label || '正在补齐会话历史';
+  $('sbCur').textContent = '';
+  $('sbStat').textContent = '';
+  $('sbFill').classList.add('moving');
+  $('sbFill').style.width = '2%';
+  $('sbStop').disabled = false;
+  $('sbStop').title = '中止同步';
+  $('sbStop').hidden = false;
+  $('syncBar').hidden = false;
+}
+
+/* 中止正在跑的同步：后端置停止标志，worker 在下一个翻页检查点停下。
+   点一下先禁用按钮给出即时反馈，剩下的交给 pollSync 检测 running=false 收尾。 */
+async function stopSync() {
+  const btn = $('sbStop');
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.title = '正在停止…';
+  try { await fetch('/api/sync/stop', { method: 'POST' }); } catch (e) {}
+}
+
+function updateSyncBar(st) {
+  if (!syncBarOn) return;
+  $('sbLabel').textContent = st.phaseLabel || '正在同步';
+  $('sbCur').textContent = st.current || '';
+  const bits = [];
+  if (st.new) bits.push(`已新增 ${st.new} 条`);
+  if (st.elapsed) bits.push(`用时 ${fmtDur(st.elapsed)}`);
+  // 补历史时显示当前翻到的最早一条消息时间，方便知道进度到哪了
+  if (st.phase === 'history' && st.oldest_ts) bits.push(`同步到 ${fmtWhen(st.oldest_ts)}`);
+  $('sbStat').textContent = bits.join(' · ');
+  // 补历史的总量未知（百分比按 5000 页保险丝算），走往复滑块；其余阶段按真实百分比
+  const moving = st.phase === 'history';
+  $('sbFill').classList.toggle('moving', moving);
+  if (moving) $('sbFill').style.width = '';
+  else $('sbFill').style.width = Math.max(2, Math.min(100, Number(st.percent) || 0)) + '%';
+}
+
+/* 结束态：成功/停止/失败各留几秒让人看到结果，再收起 */
+function finishSyncBar(ok, result) {
+  if (!syncBarOn) return;
+  const stopped = !!(result && result.stopped);
+  $('sbLabel').textContent = stopped ? '已停止' : (ok ? '同步完成' : '同步失败');
+  $('sbCur').textContent = '';
+  $('sbFill').classList.remove('moving');
+  $('syncBar').classList.toggle('failed', !ok);
+  if (ok && !stopped) $('sbFill').style.width = '100%';
+  else if (stopped) $('sbFill').style.width = '30%';   // 半途停的，别画成满格
+  const n = result && result.new ? `新增 ${result.new} 条` : '';
+  $('sbStat').textContent = ok ? n : ((result && result.error) || '未知错误');
+  syncBarOn = false;
+  $('sbStop').hidden = true;   // 同步已结束，收起中止按钮
+  syncBarHide = setTimeout(() => { $('syncBar').hidden = true; }, ok ? 2500 : 5000);
+}
+
+async function startSync() {
+  $('syncBtn').disabled = true;
+  // 手动按钮只对当前会话补历史（阶段二）；没选群时报错不动
+  const g = groupsCache.find(x => x.group_id === currentGroup);
+  if (!g) { $('syncBtn').disabled = false; return; }
+  openSyncBar('正在补齐会话历史');
+  closeSettings();      // 设置面板是全屏遮罩，不收起就挡住顶部那条进度
+  try {
+    const r = await fetch('/api/sync', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groups: [g.name] }) });
+    const d = await r.json();
+    if (d && d.started === false) {
+      // 后台已经有一个同步在跑：条子留着接进度，不会白开一场
+      updateSyncBar(d.status || {});
+    }
+  } catch (e) {}
+  lastSyncPhase = null;
+  pollSync();
+}
+
+async function pollSync() {
+  clearTimeout(syncTimer);
+  let st;
+  try {
+    st = await fetchJSON('/api/sync/status');
+  } catch (e) {
+    syncTimer = setTimeout(pollSync, 2000);
+    return;
+  }
+
+  if (st.running) {
+    updateSyncBar(st);
+    // 补历史推进时刷新一次列表，让用户先看到已经拉到的消息
+    if (st.phase !== lastSyncPhase) {
+      lastSyncPhase = st.phase;
+      loadGroups();
+      // 前后文/引用跳转视图是「按 mid 定住」的，同步推进别把它刷掉
+      if (currentGroup && !inContextView) load();
+    }
+    // 同步是「一个会话一个会话」往里写的，写到哪个群，左栏的预览、时间和未读气泡
+    // 就该跟到哪个群。以前只在阶段切换时刷一次，长同步（上百个会话）期间左栏会一直
+    // 停在开始时的旧预览/旧红气泡上，点开群却能看到更新的正文。
+    // 现在按固定 3 秒节流重刷：/api/groups 每次都会现算 owner_unread，
+    // 一次调用 + renderBadges 只改文本节点，开销远小于一次消息列表渲染，不会卡。
+    if (Date.now() - lastListSync > 3000) {
+      lastListSync = Date.now();
+      refreshGroupList().catch(() => {});
+    }
+    syncTimer = setTimeout(pollSync, 1000);
+    return;
+  }
+
+  $('syncBtn').disabled = false;
+  finishSyncBar(!!(st.result && st.result.ok), st.result);
+  if (st.result && st.result.ok) {
+    loadGroups();
+    if (currentGroup && !inContextView) load();
+  } else if (st.result) {
+    const err = st.result.error || '未知错误';
+    if (/cookie|登录|auth|login/i.test(err)) showAuth('登录已失效，需要重新登录');
+  }
+}
+
+/* 页面刷新后如果后台还在同步，接管轮询 */
+async function resumeSync() {
+  if (syncTimer) return;  // autoStartSync 已经接管了轮询
+  try {
+    const st = await fetchJSON('/api/sync/status');
+    if (st.running) {
+      $('syncBtn').disabled = true;
+      pollSync();
+    }
+  } catch (e) {}
+}
+
+$('kw').addEventListener('keydown', e => { if (e.key === 'Enter') searchNow(); });
+$('date').addEventListener('keydown', e => { if (e.key === 'Enter') searchNow(); });
+
+/* —— 日期选择日历：点日期输入框弹出；选一天立即按该日查询，「清除」恢复全部 —— */
+const CAL_MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月',
+                    '七月', '八月', '九月', '十月', '十一月', '十二月'];
+let calY = 0, calM = 0;
+
+function calKey(y, m, d) {
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+function todayKey() {
+  const n = new Date();
+  return calKey(n.getFullYear(), n.getMonth() + 1, n.getDate());
+}
+function openCal() {
+  const v = $('date').value.trim();
+  const m = v.match(/^(\d{4})-(\d{1,2})/);
+  if (m) { calY = +m[1]; calM = +m[2]; }
+  else { const n = new Date(); calY = n.getFullYear(); calM = n.getMonth() + 1; }
+  const el = $('dateCal');
+  renderCal();
+  el.style.display = 'block';   // 先显示再量尺寸，offsetWidth 才有值
+  const r = $('date').getBoundingClientRect();
+  el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + 'px';
+  // 日历下沿贴住搜索行顶部，间距与昵称补全下拉一致（4px）
+  const barTop = document.querySelector('.toolbar').getBoundingClientRect().top;
+  el.style.top = Math.max(8, barTop - el.offsetHeight - 4) + 'px';
+}
+function closeCal() { $('dateCal').style.display = 'none'; }
+
+function renderCal() {
+  const days = new Date(calY, calM, 0).getDate();
+  const start = new Date(calY, calM - 1, 1).getDay();   // 0 = 周日（与网页版日历一致）
+  const sel = $('date').value.trim().slice(0, 10);
+  const tk = todayKey();
+  let cells = '';
+  for (let i = 0; i < start; i++) cells += '<span></span>';
+  for (let d = 1; d <= days; d++) {
+    const key = calKey(calY, calM, d);
+    cells += `<span class="cal-d${key === sel ? ' sel' : ''}${key === tk ? ' today' : ''}" data-d="${key}">${d}</span>`;
+  }
+  // 固定 6 行（42 格）：不足补空行，避免不同月份日历窗口高度跳动
+  for (let i = start + days; i < 42; i++) cells += '<span></span>';
+  const el = $('dateCal');
+  el.innerHTML = `
+    <div class="cal-head">
+      <button class="cal-nav" data-n="-12">«</button>
+      <button class="cal-nav" data-n="-1">‹</button>
+      <span class="cal-title">${calY}年${calM}月</span>
+      <button class="cal-nav" data-n="1">›</button>
+      <button class="cal-nav" data-n="12">»</button>
+    </div>
+    <div class="cal-week"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+    <div class="cal-grid">${cells}</div>
+    <div class="cal-foot">
+      <button class="cal-btn" data-a="clear">清除</button>
+      <button class="cal-btn" data-a="today">今天</button>
+    </div>`;
+  el.querySelectorAll('.cal-nav').forEach(b => b.onclick = () => {
+    calM += Number(b.dataset.n);
+    if (calM > 12) { calM -= 12; calY++; }
+    if (calM < 1)  { calM += 12; calY--; }
+    renderCal();
+  });
+  el.querySelectorAll('.cal-d').forEach(s => s.onclick = () => {
+    $('date').value = s.dataset.d;
+    closeCal();
+    load();
+  });
+  el.querySelectorAll('.cal-btn').forEach(b => b.onclick = () => {
+    if (b.dataset.a === 'clear') $('date').value = '';
+    else $('date').value = todayKey();
+    closeCal();
+    load();
+  });
+}
+$('date').addEventListener('mousedown', e => {
+  // 已展开时点输入框先收起（再点一次可重新展开）；收起状态交给 focus 打开
+  if ($('dateCal').style.display !== 'none') { closeCal(); e.preventDefault(); }
+});
+$('date').addEventListener('focus', () => {
+  if ($('dateCal').style.display === 'none') openCal();
+});
+document.addEventListener('mousedown', e => {
+  if (e.target.closest && e.target.closest('#dateCal')) return;
+  if (e.target === $('date')) return;
+  closeCal();
+});
+(async () => {
+  await checkAuth();
+  if (loggedIn) {
+    // 先发同步再连推送：同步一旦启动就先按游标锁定水位，随后推送写进来的新消息
+    // 不会抬高本次水位（水位取游标、非本地 MAX），顺序颠倒也只是少走一趟，不致命。
+    autoStartSync();
+    connectStream();
+  }
+  await loadPins();
+  await loadOwnerAlert();
+  await loadFolded();
+  await loadEmojis();
+  renderPaletteSwatches();   // 预渲染配色色卡，点画笔时无需等待
+  try { await loadGroups(); } catch (e) { /* 拉不到列表也不影响启动 */ }
+  selectFirstGroup();     // 启动即选中列表最上面的群（不再只给焦点框）
+  resumeSync();
+  syncComposer();
+  stampUiRev();           // 把服务端那份 index.html 的指纹写进设置面板
+  loadPrefs();            // 设置里「点叉的行为」
+})();
+
+/* 把「服务端磁盘上这份前端」的指纹写进设置面板底部，并盯住它。
+   页面可能是旧缓存/旧窗口里加载的，那它显示的就是旧指纹（甚至这一行都没有），
+   所以这行是判断「界面到底是不是最新的」唯一可靠依据。
+   盯住它的意义：改了 CSS 之后如果窗口一直开着，这里会提示点一下刷新——
+   不用再靠「关掉窗口再启动」这个容易出错的习惯。 */
+let _uiRevSeen = null;
+/* —— 点叉的行为：'tray' / 'close' / null（还没选过）——
+   这份偏好存在服务端 meta 表里，不是 localStorage：点叉那一刻是 Python 在
+   FormClosing 里同步决策的，它读不到页面的 localStorage，读库最省事。
+   null 表示第一次运行：点叉时 Python 拦下关闭、叫这里弹一次选择框，
+   选完立刻落库，之后不再问；设置面板里两个单选框这时候都不勾。
+   历史值 ask（「每次询问」）在读库时也算 null，等于让老用户补选一次。 */
+const CLOSE_ACTIONS = ['tray', 'close'];
+let closeAction = null;
+
+function normCloseAction(v) {
+  return CLOSE_ACTIONS.includes(v) ? v : null;
+}
+
+/* —— 用户名显示方式：'both'(群昵称(微博昵称)，默认) / 'group' / 'weibo' ——
+   存在服务端 meta.name_mode，理由同 closeAction：单一偏好源，重启后保持。 */
+const NAME_MODES = ['both', 'group', 'weibo'];
+let nameMode = 'both';
+function normNameMode(v) { return NAME_MODES.includes(v) ? v : 'both'; }
+
+async function loadPrefs() {
+  try {
+    const d = await (await fetch('/api/prefs', { cache: 'no-store' })).json();
+    if (d) {
+      closeAction = normCloseAction(d.close_action);
+      nameMode = normNameMode(d.name_mode);
+    }
+  } catch (e) { /* 拿不到就按默认：点叉=还没选过，显示名=同时显示 */ }
+  applyCloseActionUi();
+  applyNameModeUi();
+}
+
+function applyNameModeUi() {
+  document.querySelectorAll('input[name="nameMode"]').forEach(r => {
+    r.checked = (r.value === nameMode);
+  });
+}
+
+async function onNameMode(el) {
+  const v = el.value;
+  nameMode = v;
+  applyNameModeUi();     // 先让选中态生效，失败时 loadPrefs 会回滚
+  try {
+    const r = await fetch('/api/prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name_mode: v }),
+    });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || '保存失败');
+    if (currentGroup) load();   // 重渲染当前会话，让显示名立即生效
+  } catch (e) {
+    toast('设置没存上：' + (e.message || e));
+    loadPrefs();          // 回滚到服务端实际那份，别让界面骗人
+  }
+}
+
+function applyCloseActionUi() {
+  document.querySelectorAll('input[name="closeAction"]').forEach(r => {
+    r.checked = (r.value === closeAction);
+  });
+}
+
+async function onCloseAction(el) {
+  const v = el.value;
+  closeAction = v;
+  applyCloseActionUi();     // 先让选中态生效，失败时 loadPrefs 会回滚
+  try {
+    const r = await fetch('/api/prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ close_action: v }),
+    });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || '保存失败');
+  } catch (e) {
+    toast('设置没存上：' + (e.message || e));
+    loadPrefs();      // 回滚到服务端实际那份，别让界面骗人
+  }
+}
+
+/* 首次点叉的浮层：Python 取消关闭后调 showCloseDialog()；点空白处 = 取消（窗口留着）。
+   返回 true 表示已经弹出来了——Python 那边拿它判断页面是不是就绪。 */
+let _closeBusy = false;
+
+function showCloseDialog() {
+  const m = $('closeMask');
+  if (!m) return false;
+  if (m.style.display === 'flex') return true;   // 连点两次叉，别重置已勾的框
+  const cb = $('closeRemember');
+  if (cb) cb.checked = false;                    // 每次弹出来都是没勾的状态
+  m.style.display = 'flex';
+  return true;
+}
+
+function maybeCloseDialog(ev) {
+  if (ev.target === $('closeMask')) hideCloseDialog();
+}
+
+function hideCloseDialog() {
+  const m = $('closeMask');
+  if (m) m.style.display = 'none';
+}
+
+function closeChoice(action) {
+  if (_closeBusy) return;
+  _closeBusy = true;
+  const remember = !!($('closeRemember') && $('closeRemember').checked);
+  hideCloseDialog();
+  if (remember) {
+    // 勾了才落库：设置面板同步成这项，之后点叉不再问
+    closeAction = action;
+    applyCloseActionUi();
+  }
+  const api = window.pywebview && window.pywebview.api;
+  if (api && api.close_choice) {
+    // 退出 / 收托盘的动作（以及勾了记住时的落库）都在 Python 那边做
+    api.close_choice(action, remember).catch(() => {});
+  }
+  setTimeout(() => { _closeBusy = false; }, 800);
+}
+
+async function stampUiRev() {
+  try {
+    const d = await (await fetch('/api/ui_rev', { cache: 'no-store' })).json();
+    if (!d || !d.rev) return;
+    _uiRevSeen = d.rev;
+    const el = $('uiRev');
+    // 软件名 + 版本号从 version.py 经接口下发，前端不写死；改版本只改 version.py 一处。
+    // 面板上只露版本号；rev / mtime 挪到 title，鼠标悬停能看（排障时还要用）
+    const appName = d.app_name || '微博聊天';
+    const versionText = `v${d.version || ''}`;
+    document.title = appName;
+    if (el) {
+      el.textContent = `${appName} ${versionText}`;
+      el.title = `界面 rev ${d.rev} · ${String(d.mtime || '').slice(5, 16)}`;
+    }
+    const sidebarVersion = $('sidebarVersion');
+    if (sidebarVersion) sidebarVersion.textContent = versionText;
+    console.log('[ui] rev', d.rev, d.mtime);
+    setInterval(checkUiRev, 20000);
+  } catch (e) { /* 拿不到就不显示，不影响使用 */ }
+}
+
+async function checkUiRev() {
+  if (document.hidden || !_uiRevSeen) return;
+  try {
+    const d = await (await fetch('/api/ui_rev', { cache: 'no-store' })).json();
+    if (d && d.rev && d.rev !== _uiRevSeen) promptUiReload();
+  } catch (e) { /* 后台挂了就不用管刷新了 */ }
+}
+
+function promptUiReload() {
+  const el = $('toast');
+  if (!el || el.classList.contains('act')) return;
+  el.textContent = '界面已更新，点这里刷新';
+  el.classList.add('show', 'act');
+  el.onclick = () => location.reload();
+}
+
+/* 启动选中：直接打开列表第一个群（最新消息的群），等价于点了一下它 */
+function selectFirstGroup() {
+  const sb = document.querySelector('.sidebar');
+  const el = document.querySelector('#groups .group-item:not([data-folder])');
+  if (el && !(sb && sb.classList.contains('collapsed'))) {
+    selectGroup(el.dataset.gid);
+  }
+}
+
+/* 每次启动自动同步最近 1 天（页面手动刷新不重复触发） */
+/* 启动自动同步：全部会话跑阶段一（拉新消息），不带 groups 参数 */
+async function autoStartSync() {
+  if (sessionStorage.getItem('autoSynced')) return;
+  sessionStorage.setItem('autoSynced', '1');
+  $('syncBtn').disabled = true;
+  try {
+    await fetch('/api/sync', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' } });
+  } catch (e) {}
+  lastSyncPhase = null;
+  pollSync();
+}
+</script>
+</body>
+</html>
