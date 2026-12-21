@@ -2,6 +2,7 @@ data/
 cookies.dat
 dist/
 build/
+temp/
 __pycache__/
 *.pyc
 _sync_error.log

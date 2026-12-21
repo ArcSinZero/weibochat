@@ -13,9 +13,13 @@
 # GitHub 仓库名 / 内部标识（开源、自动更新接口用）
 REPO_NAME = "weibochat"
 
+# GitHub 完整仓库路径（owner/name）：拼 Releases API 和网页地址必须用这个，
+# 只写裸仓库名会得到 404。
+REPO_SLUG = "ArcSinZero/weibochat"
+
 # 界面显示的软件名（保持中文，不改）
 APP_NAME = "微博聊天"
 
 # 软件版本号：语义化 x.y.z
 # PATCH=修 bug / 文案样式，MINOR=新增可见功能，MAJOR=不兼容大改
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"

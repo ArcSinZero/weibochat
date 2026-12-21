@@ -7,7 +7,8 @@ a = Analysis(
     binaries=[],
     # icon.ico 既要嵌进 exe（=EXE 的 icon），也要作为文件带上：
     # 最小化到托盘时 tray.py 通过 resource_dir()/icon.ico 加载它
-    datas=[('viewer', 'viewer'), ('certs', 'certs'), ('icon.ico', '.')],
+    datas=[('viewer', 'viewer'), ('certs', 'certs'), ('icon.ico', '.'),
+           ('changelog.txt', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

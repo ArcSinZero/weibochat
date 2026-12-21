@@ -188,6 +188,12 @@ class JsApi:
     def __init__(self, app: App):
         self._app = app
 
+    def quit_for_update(self):
+        """自动更新：前端确认下载完成后调这里，让主程序干净退出，
+        独立更新器等本 PID 退出后再覆盖文件并重启。"""
+        self._app.quit()
+        return {"ok": True}
+
     def close_choice(self, action, remember=False):
         """点叉的浮层里选了「最小化到托盘」或「直接关闭」。
 

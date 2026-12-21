@@ -14,6 +14,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -22,6 +23,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urljoin
+import urllib.request
+import zipfile
 
 from store import (DB_PATH, count_messages, get_conn, get_meta, get_message,
                    is_system_row, list_groups, list_senders, mark_revoked_by_mids,
@@ -31,12 +34,13 @@ from store import (DB_PATH, count_messages, get_conn, get_meta, get_message,
                    get_name_mode, set_name_mode, NAME_MODES,
                    touch_group_last, touch_sync, update_group, upsert_group,
                    upsert_message, upsert_members, upsert_user)
-from paths import data_dir, resource_dir
+from paths import data_dir, resource_dir, app_root
 from version import APP_NAME, APP_VERSION
 from weibo_api import LoginRequired, WeiboClient
 import auth
 import media
 import qrlogin
+import update_check
 
 ROOT = Path(__file__).parent
 VIEWER_DIR = resource_dir() / "viewer"
@@ -1458,6 +1462,101 @@ def _stop_realtime():
         _media_client_obj = None
 
 
+# ---------- 自动更新：下载包 + 启动独立更新器 ----------
+# 下载是后台线程跑，前端轮询 /api/update/status 看进度；下载完成后由前端调
+# pywebview 的 quit_for_update() 让主程序退出，更新器等 PID 退出后覆盖文件。
+_UPDATE = {"state": "idle", "pct": 0, "msg": ""}
+_UPDATE_LOCK = threading.Lock()
+_ALLOWED_DOWNLOAD_HOSTS = {
+    "github.com", "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com", "github-releases.githubusercontent.com",
+}
+
+
+def update_status():
+    with _UPDATE_LOCK:
+        return dict(_UPDATE)
+
+
+def _update_set(**kw):
+    with _UPDATE_LOCK:
+        _UPDATE.update(kw)
+
+
+def _download_update(url, total_hint=None):
+    """下载 GitHub Release 的 .zip 到 temp/update_pkg.zip，返回 (ok, path, error)。"""
+    p = urlparse(url)
+    if p.scheme != "https" or p.netloc.lower() not in _ALLOWED_DOWNLOAD_HOSTS:
+        return False, None, "更新包地址不合法"
+    tmp = app_root() / "temp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    dest = tmp / "update_pkg.zip"
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": f"{update_check.REPO_NAME}/{APP_VERSION}"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as f:
+            total = int(resp.headers.get("Content-Length") or 0) or total_hint or 0
+            got = 0
+            while True:
+                chunk = resp.read(64 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+                got += len(chunk)
+                if total:
+                    _update_set(pct=min(99, int(got * 100 / total)))
+        if not zipfile.is_zipfile(dest):
+            return False, None, "下载的文件不是有效的 zip 更新包"
+        return True, dest, None
+    except Exception as e:
+        try:
+            dest.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False, None, f"{type(e).__name__}: {e}"
+
+
+def start_update(url, total_hint=None):
+    """返回 (是否启动, 错误)。真正下载在后台线程，进度查 update_status()。"""
+    with _UPDATE_LOCK:
+        if _UPDATE["state"] == "downloading":
+            return False, "已有更新正在进行"
+    _update_set(state="downloading", pct=0, msg="正在下载更新包…")
+
+    def worker():
+        ok, path, err = _download_update(url, total_hint)
+        if not ok:
+            _update_set(state="error", msg="下载失败", pct=0)
+            # 错误细节点单独存一份，前端可选择展示
+            with _UPDATE_LOCK:
+                _UPDATE["error"] = err
+            return
+        app_dir = app_root()
+        log = app_dir / "temp" / "updater.log"
+        if getattr(sys, "frozen", False):
+            updater = app_dir / "updater.exe"
+            cmd = [str(updater)]
+        else:
+            # 源码运行：用当前解释器跑 updater.py
+            cmd = [sys.executable, str(ROOT / "updater.py")]
+        args = ["--pid", str(os.getpid()), "--zip", str(path),
+                "--app", str(app_dir), "--log", str(log)]
+        try:
+            kwargs = {"close_fds": True}
+            if os.name == "nt":
+                kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+            subprocess.Popen(cmd + args, **kwargs)
+            _update_set(state="ready", pct=100, msg="更新包已下载，准备重启…")
+        except Exception as e:
+            with _UPDATE_LOCK:
+                _UPDATE["state"] = "error"
+                _UPDATE["msg"] = "启动更新器失败"
+                _UPDATE["error"] = str(e)
+
+    threading.Thread(target=worker, daemon=True).start()
+    return True, None
+
+
 def ui_rev():
     """磁盘上 index.html 的指纹（sha1 前 8 位 + 修改时间）+ 软件版本信息。
 
@@ -1481,6 +1580,46 @@ def ui_rev():
         "app_name": APP_NAME,
         "version": APP_VERSION,
     }
+
+
+_VERSION_HEADING = re.compile(r'^v(\d+\.\d+\.\d+|x\.x\.x)\b')
+
+
+def changelog_section(version):
+    """取 changelog.txt 里与 version 对应的那一段正文（去掉标题行和分隔线）。
+
+    version 形如 '1.1.2'；匹配 changelog 里的 'v1.1.2 ...' 标题，
+    读到下一个版本标题为止。找不到就返回空串，前端会给出提示。
+    """
+    f = resource_dir() / "changelog.txt"
+    try:
+        text = f.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    lines = text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        m = _VERSION_HEADING.match(line.strip())
+        if m and m.group(1) == version:
+            start = i + 1
+            break
+    if start is None:
+        return ""
+    out = []
+    for line in lines[start:]:
+        stripped = line.strip()
+        if _VERSION_HEADING.match(stripped):
+            break
+        # 跳过标题正下方的分隔线（------）
+        if not out and stripped and set(stripped) == {"-"}:
+            continue
+        out.append(line.rstrip())
+    # 去掉段首/段尾空行
+    while out and not out[0].strip():
+        out.pop(0)
+    while out and not out[-1].strip():
+        out.pop()
+    return "\n".join(out)
 
 
 # —— 跨「Python 侧 / 页面侧」共享的界面偏好 ——
@@ -2081,6 +2220,15 @@ class Handler(BaseHTTPRequestHandler):
                     # 排查「改了 CSS 但界面没变」时，先看这行 rev 对不对得上——
                     # 对不上就是窗口还开着旧页面（或者 WebView 缓存了旧的 index.html）。
                     self._json(ui_rev())
+                elif path == "/api/changelog":
+                    # 版本信息弹窗用：读 changelog.txt 里当前版本那一段更新内容。
+                    self._json({"version": APP_VERSION,
+                                "notes": changelog_section(APP_VERSION)})
+                elif path == "/api/update/check":
+                    self._json(update_check.check_for_update(
+                        APP_VERSION, force=one("force") == "1", conn=conn))
+                elif path == "/api/update/status":
+                    self._json(update_status())
                 elif path == "/api/prefs":
                     # 设置面板要显示「点叉的行为」和「用户名显示方式」；桌面端 Python 在关窗时也读前者
                     self._json({"close_action": get_close_action(),
@@ -2197,6 +2345,31 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/update/start":
+            # 触发更新：下载 zip + 启动独立更新器。 destructive，校验来源与 content-type。
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(n) if n else b""   # 先读完请求体，避免连接被重置
+            ctype = (self.headers.get("Content-Type") or "").lower()
+            if "application/json" not in ctype:
+                self._json({"ok": False, "error": "Content-Type 必须是 application/json"}, 415)
+                return
+            if not self._same_origin():
+                self._json({"ok": False, "error": "非法来源"}, 403)
+                return
+            try:
+                body = json.loads(raw) if raw else {}
+            except Exception:
+                body = {}
+            url = str(body.get("asset_url") or "")
+            if not url:
+                self._json({"ok": False, "error": "缺少更新包地址"}, 400)
+                return
+            ok, err = start_update(url, body.get("asset_size"))
+            if not ok:
+                self._json({"ok": False, "error": err}, 409)
+                return
+            self._json({"ok": True})
+            return
         if parsed.path in ("/api/logout", "/api/logout/wipe"):
             n = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(n) if n else b""   # 先读完请求体，避免连接被重置

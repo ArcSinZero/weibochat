@@ -84,7 +84,8 @@
                   display: flex; align-items: center; gap: 6px; }
   .foot-left { display: flex; align-items: center; gap: 6px; }
   .sidebar-foot .version-label { margin-left: auto; font-size: 11.5px; color: var(--muted);
-                                 white-space: nowrap; }
+                                 white-space: nowrap; cursor: pointer; }
+  .sidebar-foot .version-label:hover { color: var(--accent); }
   .composer .rt-pill { align-self: center; flex-shrink: 0; }
   .foot-btn { width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px;
               background: transparent; color: var(--muted); cursor: pointer; line-height: 0;
@@ -624,10 +625,11 @@
   .set-row input { accent-color: var(--accent); width: 15px; height: 15px; flex-shrink: 0;
                    margin-top: 3px; }
   .set-row .set-name { line-height: 1.4; }
-  #syncBtn { width: 100%; margin-top: 6px; padding: 8px 0; border: none; border-radius: 8px;
+  /* 「检查更新」与「完全同步本会话」共用同一套绿色全宽按钮样式 */
+  #syncBtn, #updateBtn { width: 100%; margin-top: 6px; padding: 8px 0; border: none; border-radius: 8px;
              background: #3aa675; color: #fff; font-size: 13px; cursor: pointer; }
-  #syncBtn:hover { filter: brightness(1.05); }
-  #syncBtn:disabled { opacity: .5; cursor: default; }
+  #syncBtn:hover, #updateBtn:hover { filter: brightness(1.05); }
+  #syncBtn:disabled, #updateBtn:disabled { opacity: .5; cursor: default; }
   /* 登出区：两个按钮并排，与上面「完全同步本会话」同宽 */
   .set-authrow { display: flex; gap: 8px; margin-top: 8px; }
   .set-authrow button { flex: 1; padding: 8px 0; border-radius: 8px; font-size: 13px;
@@ -669,6 +671,34 @@
   .close-actions button.primary { background: var(--accent); border-color: var(--accent);
                                   color: #fff; }
   .close-actions button.primary:hover { filter: brightness(1.05); }
+  /* 检查更新弹层：z-index 压过设置面板/确认层，避免被设置面板盖住 */
+  #updateMask { z-index: 165; background: rgba(15, 20, 24, .35); }
+  .update-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+                 padding: 22px 26px 20px; width: 460px; max-width: 90vw;
+                 box-shadow: 0 12px 40px rgba(28, 34, 41, .22); }
+  .update-card h2 { font-size: 16px; margin: 0 0 14px; }
+  .upd-ver-big { font-size: 19px; font-weight: 600; color: var(--text); margin-bottom: 10px; }
+  .upd-changelog { margin: 0 0 14px; padding: 10px 12px; max-height: 220px; overflow-y: auto;
+                   border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+                   font-size: 12.5px; line-height: 1.9; white-space: pre-wrap; word-break: break-word;
+                   color: var(--text); }
+  .upd-changelog:empty { display: none; }
+  .update-ver { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+  .update-ver b { color: var(--text); font-size: 15px; }
+  .update-arrow { color: var(--accent); font-size: 16px; }
+  .update-notes { margin: 14px 0 4px; padding: 10px 12px; max-height: 220px; overflow-y: auto;
+                  border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+                  font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+  .update-notes:empty { display: none; }
+  .update-bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 14px; }
+  .update-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #updateBtn { width: 100%; margin-top: 8px; padding: 8px 0; border: 1px solid var(--border);
+               border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px;
+               cursor: pointer; }
+  #updateBtn:hover { color: var(--accent); border-color: var(--accent); }
+  #updateBtn:disabled { opacity: .5; cursor: default; }
+  .update-dot { display: inline-block; width: 13px; height: 13px; border-radius: 50%; background: #e0453a;
+                border: 2px solid var(--panel); margin-left: 5px; vertical-align: middle; }
   /* 赞助行（咖啡杯图标按钮：与搜索等 side-btn 同风格的空心描边按钮） */
   .set-hint { font-size: 12px; color: var(--muted); margin-top: 12px; line-height: 1.5; }
   .set-payrow { display: flex; align-items: center; justify-content: flex-start; gap: 8px;
@@ -950,7 +980,7 @@ try {
         <span class="palette-dot"></span>
       </button>
       </div>
-      <span id="sidebarVersion" class="version-label"></span>
+      <span id="sidebarVersion" class="version-label" title="版本信息 / 检查更新" onclick="openVersion()"></span>
     </div>
   </aside>
   <!-- 聊天配色浮层：点画笔弹出，六张色卡（气泡色 + 引用竖条色） -->
@@ -1152,6 +1182,23 @@ try {
     </div>
     <label class="close-remember"><input type="checkbox" id="closeRemember">
       <span>记住我的选择，后续可在设置中修改</span></label>
+  </div>
+</div>
+
+<!-- 检查更新：展示当前/最新版本、更新说明，一键下载并重启 -->
+<div id="updateMask" class="mask" style="display:none" onclick="maybeCloseUpdate(event)">
+  <div class="update-card" onclick="event.stopPropagation()">
+    <h2>版本信息</h2>
+    <div id="updVerBig" class="upd-ver-big">v—</div>
+    <div id="updChangelog" class="upd-changelog"></div>
+    <button id="updateBtn" onclick="checkUpdate()">检查更新</button>
+    <div id="updNotes" class="update-notes"></div>
+    <div id="updBar" class="update-bar" style="display:none"><i id="updBarIn"></i></div>
+    <div id="updMsg" class="set-hint" style="margin-top:10px"></div>
+    <div class="close-actions" style="margin-top:16px">
+      <button id="updCancel" onclick="closeUpdate()">关闭</button>
+      <button id="updGo" class="primary" style="display:none" onclick="startUpdate()">立即更新</button>
+    </div>
   </div>
 </div>
 
@@ -1779,7 +1826,7 @@ document.addEventListener('contextmenu', e => {
 document.addEventListener('click', hideGroupMenu);
 document.addEventListener('click', hidePalette);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { hideGroupMenu(); hidePalette(); closeSettings(); cancelReply(); closeCal(); }
+  if (e.key === 'Escape') { hideGroupMenu(); hidePalette(); closeSettings(); cancelReply(); closeCal(); closeUpdate(); }
 });
 
 function selectGroup(gid) {
@@ -4450,6 +4497,130 @@ function closeChoice(action) {
   setTimeout(() => { _closeBusy = false; }, 800);
 }
 
+/* —— 检查更新（GitHub Releases） ——
+   检查结果服务端缓存 30 分钟；启动时静默查一次，仅在版本号旁挂个红点提示，
+   不弹窗打扰。点侧栏版本号弹出「版本信息」窗口，再点窗口里的
+   「检查更新」按钮才强制刷新并展示详情。 */
+let _updInfo = null;
+let _updBusy = false;
+
+function showUpdateDot(latest) {
+  const v = $('sidebarVersion');
+  if (!v) return;
+  v.innerHTML = `${v.textContent.replace(/<[^>]*>/g, '').replace(/●/g, '').trim()}`
+    + ` <span class="update-dot" title="有新版本 ${esc(latest || '')}"></span>`;
+}
+
+async function silentUpdateCheck() {
+  try {
+    const d = await (await fetch('/api/update/check', { cache: 'no-store' })).json();
+    if (d && d.ok && d.available) showUpdateDot(d.latest);
+  } catch (e) { /* 离线/无 Release：静默，不打扰 */ }
+}
+
+function closeUpdate() { $('updateMask').style.display = 'none'; }
+function maybeCloseUpdate(ev) { if (ev.target === $('updateMask')) closeUpdate(); }
+
+// 点侧栏版本号打开「版本信息」窗口：顶部显示当前版本，下面是 changelog.txt 里
+// 这一版的更新内容（后端 /api/changelog 读文件返回）。检查要用户点「检查更新」才触发。
+async function openVersion() {
+  $('updVerBig').textContent = 'v' + (window.__appVer || '');
+  $('updChangelog').textContent = '';
+  $('updNotes').textContent = '';
+  $('updMsg').textContent = '';
+  $('updBar').style.display = 'none';
+  $('updGo').style.display = 'none';
+  const btn = $('updateBtn');
+  if (btn) { btn.disabled = false; btn.textContent = '检查更新'; }
+  $('updateMask').style.display = 'flex';
+  try {
+    const d = await (await fetch('/api/changelog', { cache: 'no-store' })).json();
+    $('updChangelog').textContent = d.notes || '（更新记录暂不可用）';
+  } catch (e) {
+    $('updChangelog').textContent = '（更新记录读取失败）';
+  }
+}
+
+async function checkUpdate() {
+  if (_updBusy) return;
+  _updBusy = true;
+  const btn = $('updateBtn');
+  const old = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '正在检查…'; }
+  $('updNotes').textContent = '';
+  $('updMsg').textContent = '';
+  $('updBar').style.display = 'none';
+  $('updGo').style.display = 'none';
+  $('updateMask').style.display = 'flex';
+  try {
+    const d = await (await fetch('/api/update/check?force=1', { cache: 'no-store' })).json();
+    _updInfo = d;
+    $('updVerBig').textContent = 'v' + (d.current || window.__appVer || '');
+    if (d.status === 'no_release') {
+      $('updNotes').textContent = '这个仓库还没有发布任何版本。发布 Release 后即可在此检查更新。';
+      $('updMsg').textContent = '';
+    } else if (!d.ok) {
+      $('updMsg').textContent = '检查失败：' + (d.error || '网络不可用');
+    } else if (!d.available) {
+      $('updMsg').textContent = '已是最新版本（v' + (d.latest || '') + '）。';
+    } else {
+      $('updNotes').textContent = d.notes || '（本次发布没有填写更新说明）';
+      if (d.asset_url) {
+        $('updGo').style.display = '';
+        $('updMsg').textContent = '发现新版本 v' + (d.latest || '') + '。点「立即更新」将下载安装并自动重启，聊天记录不会丢失。';
+      } else {
+        $('updMsg').textContent = '发现新版本 v' + (d.latest || '') + '，但仅提供 7z 包，请到 GitHub Releases 页面手动下载。';
+      }
+    }
+  } catch (e) {
+    $('updMsg').textContent = '检查失败：' + (e.message || e);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+    _updBusy = false;
+  }
+}
+
+async function startUpdate() {
+  if (!_updInfo || !_updInfo.asset_url || _updBusy) return;
+  _updBusy = true;
+  const go = $('updGo');
+  go.disabled = true;
+  go.textContent = '下载中…';
+  $('updBar').style.display = 'block';
+  $('updBarIn').style.width = '0%';
+  try {
+    const r = await fetch('/api/update/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_url: _updInfo.asset_url, asset_size: _updInfo.asset_size }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    // 轮询下载进度；下载完成后让主程序退出，更新器接管
+    const timer = setInterval(async () => {
+      try {
+        const s = await (await fetch('/api/update/status', { cache: 'no-store' })).json();
+        $('updBarIn').style.width = (s.pct || 0) + '%';
+        $('updMsg').textContent = s.msg || '';
+        if (s.state === 'error') {
+          clearInterval(timer);
+          $('updMsg').textContent = '更新失败：' + (s.error || s.msg || '未知错误');
+          go.disabled = false; go.textContent = '重试';
+          _updBusy = false;
+        } else if (s.state === 'ready') {
+          clearInterval(timer);
+          $('updMsg').textContent = '下载完成，正在退出程序以完成安装…';
+          const api = window.pywebview && window.pywebview.api;
+          if (api && api.quit_for_update) api.quit_for_update().catch(() => {});
+        }
+      } catch (e) { /* 服务即将退出时的请求失败属正常 */ }
+    }, 400);
+  } catch (e) {
+    $('updMsg').textContent = '启动更新失败：' + (e.message || e);
+    go.disabled = false; go.textContent = '立即更新';
+    _updBusy = false;
+  }
+}
+
 async function stampUiRev() {
   try {
     const d = await (await fetch('/api/ui_rev', { cache: 'no-store' })).json();
@@ -4460,6 +4631,7 @@ async function stampUiRev() {
     // 面板上只露版本号；rev / mtime 挪到 title，鼠标悬停能看（排障时还要用）
     const appName = d.app_name || '微博聊天';
     const versionText = `v${d.version || ''}`;
+    window.__appVer = d.version || '';
     document.title = appName;
     if (el) {
       el.textContent = `${appName} ${versionText}`;
@@ -4469,6 +4641,7 @@ async function stampUiRev() {
     if (sidebarVersion) sidebarVersion.textContent = versionText;
     console.log('[ui] rev', d.rev, d.mtime);
     setInterval(checkUiRev, 20000);
+    silentUpdateCheck();    // 静默查一次新版本，有则在版本号旁挂红点
   } catch (e) { /* 拿不到就不显示，不影响使用 */ }
 }
 
