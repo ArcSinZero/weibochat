@@ -83,9 +83,11 @@
                   border-top: 1px solid var(--border); padding: 0 11px;
                   display: flex; align-items: center; gap: 6px; }
   .foot-left { display: flex; align-items: center; gap: 6px; }
-  .sidebar-foot .version-label { margin-left: auto; font-size: 11.5px; color: var(--muted);
+  .sidebar-foot .version-label { position: relative; margin-left: auto; font-size: 11.5px; color: var(--muted);
                                  white-space: nowrap; cursor: pointer; }
   .sidebar-foot .version-label:hover { color: var(--accent); }
+  /* 有新版本时版本号左移 3px，给右上角角标留出空间（底栏右内边距 11px，红点外探 13px） */
+  .sidebar-foot .version-label.has-dot { margin-right: 3px; }
   .composer .rt-pill { align-self: center; flex-shrink: 0; }
   .foot-btn { width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px;
               background: transparent; color: var(--muted); cursor: pointer; line-height: 0;
@@ -380,17 +382,17 @@
           而图片最小只能到图片本身宽度，压不下去 —— 两边就一窄一宽，整组看着不齐。 */
   .msg-row.grp-unified:not(.link-only) > .col { max-width: calc(100% - 40px); }  /* 40 = 头像 32 + gap 8 */
   .msg-row.grp-unified .brow > .bubble { flex: 0 0 auto; }
-  /* 名字行与气泡各自算行高：名字 14px × 1.3 = 18.2px，写死在这里，
+  /* 名字行与气泡各自算行高：统一 20px（对齐微博网页版的正文行高），写死在这里，
      不继承 body 的 1.6，也不受气泡内部行高的影响 */
-  .msg-row .name { font-size: 14px; line-height: 1.3; font-weight: 600;
+  .msg-row .name { font-size: 14px; line-height: 20px; font-weight: 600;
                    margin: 0 0 2px 3px; }
   /* 自己的名字行（显示 ID）也在右侧，外边距镜像到右边 */
   .msg-row.mine .name { margin: 0 3px 2px 0; }
   .msg-row .bubble { background: var(--bubble); border-radius: 10px; padding: 6px 9px 6px;
                      box-shadow: 0 1px 1px rgba(15, 25, 35, .08);
                      white-space: pre-wrap; word-break: break-word; position: relative;
-                     font-size: 14px; line-height: 1.3; }   /* 14 × 1.3 = 18.2px；
-                     引用块、名字行、正文统一 1.3 倍，逐行同距 */
+                     font-size: 14px; line-height: 20px; }   /* 20px 行高：
+                     引用块、名字行、正文、表情图全部对齐网页版，逐行同距 */
   .msg-row.mine .bubble { background: var(--mine); }
   /* 同一人连续发言：视觉上拼成一整个大气泡
      首条 = 上方大圆角（10px）+ 下方小圆角（4px，不用直角，避免太锐利）
@@ -415,7 +417,7 @@
            background: var(--quote-bg);
            border-radius: 5px; padding: 4px 8px 5px; margin-bottom: 5px;
            font-size: 14px; color: var(--quote-text);
-           line-height: 1.3;   /* 与气泡正文完全一致：14px / 18.2px，各层引用也一致 */ }
+           line-height: 20px;   /* 与气泡正文、名字行完全一致：20px，对齐网页版 */ }
   /* 不限高：深层嵌套（4 次引用以上）也要完整展示。
      最外层的 ↑ 箭头是绝对定位的，窄气泡里会压住「引用/作者名」，
      所以只给作者名行预留一个字符宽的右侧空位；正文行不预留，
@@ -430,9 +432,9 @@
      窄气泡里「引用」或短作者名就不会被悬浮箭头压住；正文行仍用满宽。 */
   .quote.lv0 > .q-head { padding-right: 1em; }
   /* 跳转箭头：指北针样式（实心上三角+短方杆），浅灰、悬浮右上角、不占布局宽度。
-     作者名那行现在是 18.2px 行高（引用框 padding-top 4px），17px 的箭头 top 取
-     4 + (18.2-17)/2 ≈ 4.6 → 5px 与作者名垂直居中（绝对定位以 padding 盒为基准） */
-  .quote .q-arrow { position: absolute; top: 5px; right: 2px;
+     作者名那行现在是 20px 行高（引用框 padding-top 4px），17px 的箭头 top 取
+     4 + (20-17)/2 = 5.5px 与作者名垂直居中（绝对定位以 padding 盒为基准） */
+  .quote .q-arrow { position: absolute; top: 5.5px; right: 2px;
                     width: 17px; height: 17px;
                     display: flex; align-items: center; justify-content: center;
                     color: var(--arrow);
@@ -461,11 +463,64 @@
      否则同一段文字在深一层里会显得忽大忽小、忽深忽浅（原来深层还会被 .q-body 的
      opacity 压淡，与最深层换色的做法互相打架，已统一掉） */
   .quote .quote .quote { border-left-color: var(--quote-bar-3); }
-  .quote .q-body { margin-top: 2px; }
+  /* 用户名与正文的间距各层统一：源头层用 .qt、外层用 .qt.q-body，
+     以前只有外层带 2px margin-top，导致 1 层引用是 0px、多层引用是 2px，
+     同一个引用块里两处间距不一样；这里不再额外加间距，全部对齐 1 层的紧凑排版。 */
+  .quote .q-body { margin-top: 0; }
+  /* —— 经典卡片式：作者名跟在自己内层框的下方 ——
+     这样从上到下读作者名是旧→新，从里到外读也是旧→新，两个方向一致；
+     最外层（最新引用者）的跳转箭头就放在它作者名后面，不再浮在框右上角。 */
+  .quote .q-head.tg-last { display: flex; align-items: center; gap: 4px; padding-right: 0; }
+  /* 跟在内层卡片后面的作者名：卡片底→作者名的距离原本比「作者名→本层正文」窄约 4px
+     （实测 45px vs 49px），补上 4px 让两处视觉间距一致。源头层作者名前面没有卡片，不受影响。 */
+  .quote > .quote + .q-head.tg-last { margin-top: 4px; }
+  .quote .q-head.tg-last .q-arrow { position: static; width: 15px; height: 15px; margin-left: auto; }
+  .quote .q-head.tg-last .q-arrow svg { width: 15px; height: 15px; }
+  /* —— 链式引用：不缩进的纵向时间线（源头在上、直接引用在下） —— */
+  .q-chain { margin: 2px 0 3px; }
+  .q-chain-list { border-left: 3px solid var(--quote-bar-3); margin-left: 5px; padding-left: 12px; }
+  /* 自己发的消息气泡是 var(--mine)，链线用最淡的 --quote-bar-3 在蓝底上看不清；
+     改成跟卡片式引用最外层左侧条同色（--quote-bar），对比度够。群友灰气泡保持原色。 */
+  .msg-row.mine .q-chain-list { border-left-color: var(--quote-bar); }
+  /* 链式节点加背景色，和卡片式引用同色（var(--quote-bg)），各层统一不区分深浅。
+     背景是「从链线到气泡最右」的通栏矩形，不是独立小卡片：
+     节点用负 margin-left 把左缘推到链线处（list 的 border-left），再用等宽 padding-left
+     把文字推回原位，这样背景横向铺满整行、文字位置不变；上下只留 2px、无圆角、无层间距。 */
+  .q-chain-node { position: relative; margin-left: -15px; padding: 2px 0 2px 15px;
+                  background: var(--quote-bg);
+                  font-size: 14px; color: var(--quote-text); line-height: 20px; }
+  /* 圆点精确压在链线上（链加粗到 3px、圆点缩到 9px 后重新算过）：
+     线中心 = list 左缘 +1.5px（border-left 3px 的中点）；node 左缘因负 margin 已与 list 外缘重合，
+     故圆点中心需在 node 左缘 +1.5px；圆点 9px 宽 → left = 1.5 - 4.5 = -3px。
+     垂直方向对齐用户名行中心（node padding-top 2px + 行高 20px/2 = 12px）→ top = 12 - 4.5 = 7.5px。
+     一条链上所有圆点统一用用户名色 var(--link-strong)，不再给最新一层单独强调色。 */
+  .q-chain-node .dot { position: absolute; left: -3px; top: 7.5px; width: 9px; height: 9px;
+                       border-radius: 50%; background: var(--link-strong);
+                       border: 2px solid var(--bubble); }
+  /* 描边用来盖住链线做「挖空」效果，颜色必须等于圆点所在气泡的底色：
+     群友气泡是 var(--bubble)，自己发的消息气泡是 var(--mine)，深色主题下是蓝色，
+     不覆盖的话自己消息里的圆点会带一圈灰边，和蓝气泡对不上。 */
+  .msg-row.mine .q-chain-node .dot { border-color: var(--mine); }
+  /* 用户名与被引用正文都跟卡片式引用一致：14px / 1.3，作者名 var(--link-strong) 加粗，
+     正文另起一行，直接用 .quote .qt 的同款排版；各层透明度一致，源头不再淡化。 */
+  .q-chain-node b { color: var(--link-strong); font-weight: 600; }
+  .q-chain-node b.q-dim { color: var(--quote-dim); font-weight: 500; }
+  .q-chain-node .ct { display: block; margin-top: 0; color: var(--quote-text);
+                      white-space: pre-wrap; word-break: break-word; }
+  .q-chain-node.cur { cursor: pointer; }
+  .q-chain-node.cur:hover .dot { transform: scale(1.2); }
+  /* 溯源箭头位置与大小与卡片式（.quote .q-head.tg-last .q-arrow）统一：
+     用户名行做成 flex，箭头用 margin-left:auto 推到行末，15px。 */
+  .q-chain-node .q-head { display: flex; align-items: center; gap: 4px; }
+  .q-chain-node .q-arrow { position: static; display: flex; align-items: center; justify-content: center;
+                           width: 15px; height: 15px; margin-left: auto; color: var(--arrow);
+                           transition: color .15s ease, transform .15s ease; }
+  .q-chain-node.cur:hover .q-arrow { color: var(--arrow-hover); transform: translateY(-1px); }
+  .q-chain-node .q-arrow svg { width: 15px; height: 15px; }
   /* 图片 */
   /* 图片：只给上限（宽 300 / 高 340），宽高都 auto —— 小图原尺寸显示、绝不放大，
      大图等比缩到上限内。气泡本身跟着图片收缩，但最低不低于「一行文字」的气泡高度
-     （一行文字 18.2px + 上下 padding 各 6px ≈ 30px，border-box），
+     （一行文字 20px + 上下 padding 各 6px ≈ 32px，border-box），
      图片在气泡里居中，小图不会贴在左上角留一块空白。 */
   /* 图片最大 300×340 等比显示。
      注意 max-width 全局必须是死的 300px：一旦写成 min(300px, 100%)，图片的
@@ -520,7 +575,11 @@
                background: rgba(0, 0, 0, .45); padding: 1px 7px; border-radius: 8px;
                pointer-events: none; }
   /* 消息正文里的表情 [捂嘴哭] */
-  .emo-img { width: 20px; height: 20px; vertical-align: -4px; margin: 0 1px; }
+  /* 表情图必须落在正文 20px 行盒内，否则会把整行撑高、
+     让含表情那层的「用户名↔正文」间距比别层大。
+     20px + vertical-align:-5px 是唯一不撑高的组合：图片 top0..bottom20 正好铺满行盒，
+     中心 cy=10、文字中心 cy=9.5，几乎齐平；其他对齐值都会把行盒撑到 21px 以上。 */
+  .emo-img { width: 20px; height: 20px; vertical-align: -5px; margin: 0 1px; }
   /* 新版 emimage 表情（太阳/月亮/爱心这类符号）：原图不是正方形，别拉变形 */
   .emo-img-ext { object-fit: contain; }
   /* 表情选择面板 */
@@ -673,13 +732,14 @@
   .close-actions button.primary:hover { filter: brightness(1.05); }
   /* 检查更新弹层：z-index 压过设置面板/确认层，避免被设置面板盖住 */
   #updateMask { z-index: 165; background: rgba(15, 20, 24, .35); }
+  /* 从版本信息窗口打开赞助码时，二维码弹层必须盖在版本信息窗口上方 */
+  #payMask { z-index: 180; }
   .update-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
                  padding: 22px 26px 20px; width: 460px; max-width: 90vw;
                  box-shadow: 0 12px 40px rgba(28, 34, 41, .22); }
   .update-card h2 { font-size: 16px; margin: 0 0 14px; }
   .upd-ver-big { font-size: 19px; font-weight: 600; color: var(--text); margin-bottom: 10px; }
-  .upd-changelog { margin: 0 0 14px; padding: 10px 12px; max-height: 220px; overflow-y: auto;
-                   border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+  .upd-changelog { margin: 0 0 14px; padding: 0; max-height: 220px; overflow-y: auto;
                    font-size: 12.5px; line-height: 1.9; white-space: pre-wrap; word-break: break-word;
                    color: var(--text); }
   .upd-changelog:empty { display: none; }
@@ -692,14 +752,10 @@
   .update-notes:empty { display: none; }
   .update-bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 14px; }
   .update-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
-  #updateBtn { width: 100%; margin-top: 8px; padding: 8px 0; border: 1px solid var(--border);
-               border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px;
-               cursor: pointer; }
-  #updateBtn:hover { color: var(--accent); border-color: var(--accent); }
-  #updateBtn:disabled { opacity: .5; cursor: default; }
-  .update-dot { display: inline-block; width: 13px; height: 13px; border-radius: 50%; background: #e0453a;
-                border: 2px solid var(--panel); margin-left: 5px; vertical-align: middle; }
-  /* 赞助行（咖啡杯图标按钮：与搜索等 side-btn 同风格的空心描边按钮） */
+  /* 更新红点：浮在版本号右上角、与最右数字相切但不盖住笔画；不占文档流 */
+  .update-dot { position: absolute; top: -4px; right: -13px; width: 13px; height: 13px;
+                border-radius: 50%; background: #e0453a; border: 2px solid var(--panel); }
+  /* 赞助行（人民币符号图标按钮：与搜索等 side-btn 同风格的空心描边按钮） */
   .set-hint { font-size: 12px; color: var(--muted); margin-top: 12px; line-height: 1.5; }
   .set-payrow { display: flex; align-items: center; justify-content: flex-start; gap: 8px;
                 margin-top: 10px; font-size: 13px; }
@@ -710,7 +766,7 @@
             transition: transform .12s ease; }
   #payBtn:hover { color: var(--accent); border-color: var(--accent); transform: scale(1.1); }
   /* 收款码弹层（二维码由本文件内的矩阵代码绘制，不再依赖 support.jpg） */
-  #payMask { background: rgba(15, 20, 24, .35); z-index: 160; }
+  #payMask { background: rgba(15, 20, 24, .35); z-index: 180; }
   .pay-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
               padding: 20px 24px 14px; width: 270px; max-width: 90vw; text-align: center;
               box-shadow: 0 12px 40px rgba(28, 34, 41, .22); }
@@ -1085,6 +1141,14 @@ try {
 <div id="settingsMask" class="mask" style="display:none" onclick="maybeCloseSettings(event)">
   <div class="set-card" onclick="event.stopPropagation()">
     <h2>设置</h2>
+    <div class="set-title" title="点窗口右上角叉号时">关闭按钮作用</div>
+    <!-- 两列网格：与下方各组共用同一套列宽，前两项分别落在第 1、2 列 -->
+    <div id="closeActionGroup" class="set-sysgrid">
+      <label class="set-row" title="点叉只把窗口收进任务栏托盘，仍在后台接收消息"><input type="radio" name="closeAction" value="tray" onchange="onCloseAction(this)">
+        <span class="set-name">最小化到托盘</span></label>
+      <label class="set-row" title="点叉直接退出程序，退出后就收不到新消息了"><input type="radio" name="closeAction" value="close" onchange="onCloseAction(this)">
+        <span class="set-name">直接退出</span></label>
+    </div>
     <div class="set-title">聊天窗口</div>
     <!-- 两列网格：与下方各功能组共用同一套列宽，前两项分别落在第 1、2 列 -->
     <div class="set-sysgrid">
@@ -1093,7 +1157,7 @@ try {
       <label class="set-row" title="整条消息只有一个微博链接时，自动展开成标题+摘要+缩略图卡片；关闭则只显示原链接。也可在卡片上右键「仅显示链接」直接关闭"><input type="checkbox" id="linkPreview" onchange="onLinkPreviewToggle(this)">
         <span class="set-name">显示微博链接预览</span></label>
     </div>
-    <div class="set-title">用户名显示方式</div>
+    <div class="set-title">用户名显示</div>
     <!-- 三选一互斥：与微博网页端一致的同时显示 / 只看群昵称 / 只看微博昵称 -->
     <div id="nameModeGroup" class="set-sysgrid">
       <label class="set-row" title="显示为「群昵称(微博昵称)」，与微博网页端一致"><input type="radio" name="nameMode" value="both" onchange="onNameMode(this)">
@@ -1103,15 +1167,14 @@ try {
       <label class="set-row" title="只显示微博昵称，忽略群昵称"><input type="radio" name="nameMode" value="weibo" onchange="onNameMode(this)">
         <span class="set-name">微博昵称</span></label>
     </div>
-    <div class="set-title">关闭按钮（点窗口右上角叉号时）</div>
-    <!-- 两列网格：和下面「系统提示开关」同一套列宽，左项与「撤回提示」齐左 -->
-    <div id="closeActionGroup" class="set-sysgrid">
-      <label class="set-row" title="点叉只把窗口收进任务栏托盘，仍在后台接收消息"><input type="radio" name="closeAction" value="tray" onchange="onCloseAction(this)">
-        <span class="set-name">最小化到托盘</span></label>
-      <label class="set-row" title="点叉直接退出程序，退出后就收不到新消息了"><input type="radio" name="closeAction" value="close" onchange="onCloseAction(this)">
-        <span class="set-name">直接退出</span></label>
+    <div class="set-title">引用显示方式</div>
+    <div id="quoteStyleGroup" class="set-sysgrid">
+      <label class="set-row" title="层层套框，最外层是最新引用；从上到下、从里到外都由旧到新"><input type="radio" name="quoteStyle" value="card" onchange="onQuoteStyle(this)">
+        <span class="set-name">卡片式引用</span></label>
+      <label class="set-row" title="不缩进的纵向时间线，源头在上、直接引用在下，层数再多也不挤"><input type="radio" name="quoteStyle" value="chain" onchange="onQuoteStyle(this)">
+        <span class="set-name">链式引用</span></label>
     </div>
-    <div class="set-title">系统提示开关（勾选 = 隐藏，只影响本机显示）</div>
+    <div class="set-title" title="勾选 = 隐藏，只影响本机显示">关闭系统提示</div>
     <div class="set-sysgrid">
       <label class="set-row" title="我发布了新微博，快来围观吧"><input type="checkbox" data-sys="newpost" onchange="onSysToggle(this)">
         <span class="set-name">新微博提示</span></label>
@@ -1128,7 +1191,6 @@ try {
       <label class="set-row" title="空降本群、成就解锁、社区规范"><input type="checkbox" data-sys="other" onchange="onSysToggle(this)">
         <span class="set-name">其他官方提示</span></label>
     </div>
-    <div class="set-title">操作</div>
     <button id="syncBtn" onclick="startSync()">完全同步本会话</button>
     <div class="set-authrow">
       <button id="logoutBtn" onclick="doLogout(false)"
@@ -1136,18 +1198,6 @@ try {
       <button id="logoutWipeBtn" class="wipe" onclick="doLogout(true)"
               title="退出登录并删除本机全部聊天记录、图片和文件缓存（不可恢复）">登出并清理</button>
     </div>
-    <div class="set-payrow">
-      <button id="payBtn" onclick="showPay()" title="赞助作者一杯咖啡">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M18 8h1a4 4 0 0 1 0 8h-1"/>
-          <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/>
-          <line x1="6" y1="2" x2="6" y2="5"/>
-          <line x1="10" y1="2" x2="10" y2="5"/>
-          <line x1="14" y1="2" x2="14" y2="5"/>
-        </svg></button><span>这个软件不错，赞助作者杯咖啡</span></div>
-    <div class="set-hint" id="uiRev">微博聊天</div>
-    <div class="set-hint">改进意见及 bug 反馈联系 arcsinzero@gmail.com</div>
   </div>
 </div>
 
@@ -1191,12 +1241,21 @@ try {
     <h2>版本信息</h2>
     <div id="updVerBig" class="upd-ver-big">v—</div>
     <div id="updChangelog" class="upd-changelog"></div>
+    <div class="set-hint" id="uiRev">微博聊天</div>
+    <div class="set-payrow">
+      <button id="payBtn" onclick="showPay()" title="赞助作者点token">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 5l6 7 6-7"/>
+          <path d="M12 12v9"/>
+          <path d="M7.5 14h9"/>
+          <path d="M7.5 17.5h9"/>
+        </svg></button><span>这个软件不错，赞助作者点token</span></div>
     <button id="updateBtn" onclick="checkUpdate()">检查更新</button>
     <div id="updNotes" class="update-notes"></div>
     <div id="updBar" class="update-bar" style="display:none"><i id="updBarIn"></i></div>
     <div id="updMsg" class="set-hint" style="margin-top:10px"></div>
     <div class="close-actions" style="margin-top:16px">
-      <button id="updCancel" onclick="closeUpdate()">关闭</button>
       <button id="updGo" class="primary" style="display:none" onclick="startUpdate()">立即更新</button>
     </div>
   </div>
@@ -1627,6 +1686,8 @@ function showMsgMenu(row, x, y) {
   if (hasFilter()) items += '<div class="ctx-item" data-act="context">查看前后文</div>';
   if (copyable) items += '<div class="ctx-item" data-act="copy">复制</div>';
   items += '<div class="ctx-item" data-act="quote">引用</div>';
+  // 切换引用样式：卡片式 ↔ 链式，与设置面板共用 setQuoteStyle，偏好只存本机
+  items += '<div class="ctx-item" data-act="toggle-quote-style">切换引用样式</div>';
   // 文件消息多给一项「打开文件夹」：在系统资源管理器里定位到保存目录
   if (row.querySelector('.file-card')) {
     items += '<div class="ctx-item" data-act="open-folder">打开文件夹</div>';
@@ -1649,6 +1710,7 @@ function showMsgMenu(row, x, y) {
     hideGroupMenu();
     if (it.dataset.act === 'copy') copyMsg(copyable);
     else if (it.dataset.act === 'quote') startReply(mid);
+    else if (it.dataset.act === 'toggle-quote-style') toggleQuoteStyle();
     else if (it.dataset.act === 'recall') recallMsg(mid, row);
     else if (it.dataset.act === 'context') viewContext(mid);
     else if (it.dataset.act === 'open-folder') openFolder(mid);
@@ -2932,7 +2994,18 @@ document.addEventListener('click', e => {
    要看原文点最外层的 ↑ 箭头跳过去即可。
 */
 const QSEP = /^[-\u2014\u2013\s]{5,}$/;
+/* 解析深度上限：卡片式 4（共 5 层，套框到第 5 层已很窄）；链式不缩进故放宽到 9（共 10 层）。
+   注意这是「解析」上限，不是渲染上限；两种风格共用同一棵引用树。 */
 const QMAX_DEPTH = 4;
+const QMAX_DEPTH_CHAIN = 9;
+/* 引用显示方式：'card'（经典卡片，默认）/ 'chain'（扁平引用链）。
+   纯本机显示偏好，存 localStorage；设置里切换后立即重渲染当前会话。 */
+const QUOTE_STYLES = ['card', 'chain'];
+let quoteStyle = 'card';
+try {
+  const saved = localStorage.getItem('wb_quote_style');
+  if (QUOTE_STYLES.includes(saved)) quoteStyle = saved;
+} catch (e) {}
 
 function quoteCloseIdx(text, from) {
   let depth = 0;
@@ -2955,21 +3028,25 @@ function splitQuote(text) {
   return { quoted: text.slice(1, idx), body: lines.slice(1).join('\n') };
 }
 
-function parseQuote(text, depth) {
+function parseQuote(text, depth, maxDepth) {
   const s = splitQuote(text);
   if (!s) return null;
   let quoted = s.quoted, body = s.body, qsender = '';
-  // 先剥掉「@昵称:」作者前缀，剩下的可能还是一整段引用
-  const m = quoted.match(/^@([^:：\n]{1,30})[:：]([\s\S]*)$/);
+  // 先剥掉「@昵称:」作者前缀，剩下的可能还是一整段引用。
+  // 昵称部分必须排除空格：空格格式的 @昵称 是原文里的真实提及（如「@某人 http://…」），
+  // 若允许空格，http: 的冒号会被当成作者分隔符，把 http 吃掉；与后端 _qkey / normText 同源。
+  const m = quoted.match(/^@([^\s:：\n]{1,30})[:：]([\s\S]*)$/);
   if (m) { qsender = m[1]; quoted = m[2]; }
-  const inner = ((depth || 0) < QMAX_DEPTH && quoted[0] === '\u300c')
-    ? parseQuote(quoted, (depth || 0) + 1) : null;
+  const lim = maxDepth == null ? QMAX_DEPTH : maxDepth;
+  const inner = ((depth || 0) < lim && quoted[0] === '\u300c')
+    ? parseQuote(quoted, (depth || 0) + 1, lim) : null;
   return { sender: qsender, text: quoted, body: body, inner: inner };
 }
 
 function quoteOf(m) {
   if (m.recall || m.media_type === 1) return null;
-  return parseQuote(m.content || '');
+  const lim = quoteStyle === 'chain' ? QMAX_DEPTH_CHAIN : QMAX_DEPTH;
+  return parseQuote(m.content || '', 0, lim);
 }
 
 function colorOf(key) {
@@ -3238,21 +3315,59 @@ function quoteBlock(q, kw, depth) {
   const label = q.sender
     ? `<b>${esc(q.sender)}</b>`
     : '<b class="q-dim">\u5f15\u7528</b>';
-  const arrow = depth === 0
+  // 外层 = 最新的引用者，内层 = 源头被引用者。
+  // 作者名跟在自己的内层框之后：从上到下、从里到外都是旧→新，两个方向一致。
+  const isOuter = depth === 0;
+  const arrow = isOuter
     ? '<span class="q-arrow">'
-      + '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" stroke="none">'
+      + '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="none">'
       + '<path d="M12 2 L21.5 12.5 L2.5 12.5 Z M8.5 12.5 h7 v7 h-7 Z"/></svg></span>' : '';
-  const head = `<div class="q-head">${label}</div>`;
-  let mid = '';
+  const head = `<div class="q-head tg-last">${label}${arrow}</div>`;
+  let mid;
   if (q.inner) {
-    mid = quoteBlock(q.inner, kw, depth + 1);
-    // 内层那条消息的正文：属于本层框，放在嵌套框后面
+    // 内层框在前，本层作者名与正文在后（正文属于本层，不是内层）
+    mid = quoteBlock(q.inner, kw, depth + 1) + head;
     if (q.inner.body) mid += `<div class="qt q-body">${highlight(q.inner.body, kw)}</div>`;
   } else {
-    mid = `<div class="qt">${highlight(q.text, kw)}</div>`;
+    // 源头层没有更内层的框：作者名在前、原文在后
+    mid = head + `<div class="qt">${highlight(q.text, kw)}</div>`;
   }
   const lv = Math.min(depth, 3);
-  return `<div class="quote lv${lv}"${click}${dimAttr}>${arrow}${head}${mid}</div>`;
+  return `<div class="quote lv${lv}"${click}${dimAttr}>${mid}</div>`;
+}
+
+/* 链式引用：整条链摊平成一条纵向时间线，完全不缩进。
+   顺序按瀑布流方向：源头（最旧）在上，直接引用（最新）在下紧贴正文；
+   跳转箭头只留给最新一层，点节点即可跳到被引用的原消息。 */
+function quoteChain(q, kw) {
+  const layers = [];
+  for (let cur = q; cur; cur = cur.inner) layers.push(cur);   // 外→内 = 新→旧
+  const nodes = layers.map((layer, i) => ({
+    raw: layer,
+    body: layer.inner ? (layer.inner.body || '') : (layer.text || ''),
+    newest: i === 0,
+  })).reverse();                                              // 旧→新
+  const html = nodes.map(n => {
+    const outerBody = n.raw.inner ? (n.raw.inner.body || '') : n.raw.text;
+    // 只有最新一层可点击跳转；其余无名层仍带 data-qt 供批量反查作者名
+    const click = n.newest
+      ? ` data-q="${esc(n.raw.text.slice(0, 600))}" data-qb="${esc(outerBody.slice(0, 300))}" onclick="jumpQuote(event)"` : '';
+    const dim = n.raw.sender ? '' :
+      ` data-qt="${esc(n.raw.text.slice(0, 600))}" data-qb="${esc(outerBody.slice(0, 300))}"`;
+    const label = n.raw.sender
+      ? `<b>${esc(n.raw.sender)}</b>`
+      : '<b class="q-dim">\u5f15\u7528</b>';
+    const cls = 'q-chain-node' + (n.newest ? ' cur' : '');
+    const arrow = n.newest
+      ? '<span class="q-arrow">'
+        + '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="none">'
+        + '<path d="M12 2 L21.5 12.5 L2.5 12.5 Z M8.5 12.5 h7 v7 h-7 Z"/></svg></span>' : '';
+    // 用户名行包成 q-head（flex），箭头靠 margin-left:auto 推到行末——与卡片式同款
+    return `<div class="${cls}"${click}${dim}><span class="dot"></span>`
+      + `<span class="q-head">${label}${arrow}</span>`
+      + `<span class="ct">${highlight(n.body, kw)}</span></div>`;
+  }).join('');
+  return `<div class="q-chain"><div class="q-chain-list">${html}</div></div>`;
 }
 
 /* —— 无名引用层补作者名 ——
@@ -3277,8 +3392,8 @@ function scheduleQuoteNames() {
 
 async function fillQuoteNames() {
   if (!currentGroup) return;
-  const els = [...$('msgs').querySelectorAll('.quote[data-qt] .q-dim')]
-    .map(b => b.closest('.quote'))
+  const els = [...$('msgs').querySelectorAll('[data-qt] .q-dim')]
+    .map(b => b.closest('.quote, .q-chain-node'))
     .filter(q => q && !q.dataset.qn);
   if (!els.length) return;
   const items = [], elOf = [];
@@ -3348,7 +3463,7 @@ function rowHtml(m, meta, cont, kw) {
   const hasMedia = !!(m.fids || m.media_url);
 
   if (q) {
-    inner += quoteBlock(q, kw, 0);
+    inner += (quoteStyle === 'chain' ? quoteChain(q, kw) : quoteBlock(q, kw, 0));
     inner += highlight(q.body, kw);
   } else if (m.media_type === 1 && hasMedia) {
     const gid = m.group_id || currentGroup || '';
@@ -3837,7 +3952,7 @@ function jumpQuote(ev) {
     const b = r.querySelector('.bubble');
     if (!b) return null;
     const clone = b.cloneNode(true);
-    clone.querySelectorAll('.quote').forEach(q => q.remove());
+    clone.querySelectorAll('.quote, .q-chain').forEach(q => q.remove());
     return [r, normText(clone.textContent), normText(b.textContent)];
   });
   if (bodyOK) {
@@ -4368,6 +4483,7 @@ document.addEventListener('mousedown', e => {
   syncComposer();
   stampUiRev();           // 把服务端那份 index.html 的指纹写进设置面板
   loadPrefs();            // 设置里「点叉的行为」
+  applyQuoteStyleUi();    // 设置里「引用显示方式」
 })();
 
 /* 把「服务端磁盘上这份前端」的指纹写进设置面板底部，并盯住它。
@@ -4430,6 +4546,33 @@ async function onNameMode(el) {
     toast('设置没存上：' + (e.message || e));
     loadPrefs();          // 回滚到服务端实际那份，别让界面骗人
   }
+}
+
+/* —— 引用显示方式：纯本机偏好，存 localStorage，不影响服务端与其它设备 —— */
+function applyQuoteStyleUi() {
+  document.querySelectorAll('input[name="quoteStyle"]').forEach(r => {
+    r.checked = (r.value === quoteStyle);
+  });
+}
+
+/* 设置面板单选与会话区右键「切换引用样式」共用：改状态、记住偏好、重渲染当前会话 */
+function setQuoteStyle(v) {
+  if (!QUOTE_STYLES.includes(v)) return;
+  quoteStyle = v;
+  applyQuoteStyleUi();
+  try { localStorage.setItem('wb_quote_style', v); } catch (e) {}
+  if (currentGroup) load();   // 重渲染当前会话，新旧引用立刻切换
+}
+
+function onQuoteStyle(el) {
+  setQuoteStyle(el.value);
+}
+
+/* 右键菜单「切换引用样式」：卡片式 ↔ 链式互相切换，并提示切到了哪种 */
+function toggleQuoteStyle() {
+  const next = quoteStyle === 'chain' ? 'card' : 'chain';
+  setQuoteStyle(next);
+  toast(next === 'chain' ? '已切换为链式引用' : '已切换为卡片式引用');
 }
 
 function applyCloseActionUi() {
@@ -4507,8 +4650,13 @@ let _updBusy = false;
 function showUpdateDot(latest) {
   const v = $('sidebarVersion');
   if (!v) return;
-  v.innerHTML = `${v.textContent.replace(/<[^>]*>/g, '').replace(/●/g, '').trim()}`
-    + ` <span class="update-dot" title="有新版本 ${esc(latest || '')}"></span>`;
+  window.__updLatest = latest || '';
+  v.textContent = `v${window.__appVer || ''}`;
+  v.classList.add('has-dot');
+  const dot = document.createElement('span');
+  dot.className = 'update-dot';
+  dot.title = `有新版本 ${esc(latest || '')}`;
+  v.appendChild(dot);
 }
 
 async function silentUpdateCheck() {
@@ -4560,20 +4708,23 @@ async function checkUpdate() {
       $('updNotes').textContent = '这个仓库还没有发布任何版本。发布 Release 后即可在此检查更新。';
       $('updMsg').textContent = '';
     } else if (!d.ok) {
-      $('updMsg').textContent = '检查失败：' + (d.error || '网络不可用');
+      toast('检查失败：' + (d.error || '网络不可用'));
     } else if (!d.available) {
-      $('updMsg').textContent = '已是最新版本（v' + (d.latest || '') + '）。';
+      // 轻量气泡：弹出后自动淡出，不再在窗口里留一行静态文字
+      toast('已是最新版本');
     } else {
+      // tag_name 自带 v 前缀，这里统一去掉再拼，避免出现 vv1.2.1
+      const latest = String(d.latest || '').replace(/^v/i, '');
       $('updNotes').textContent = d.notes || '（本次发布没有填写更新说明）';
       if (d.asset_url) {
         $('updGo').style.display = '';
-        $('updMsg').textContent = '发现新版本 v' + (d.latest || '') + '。点「立即更新」将下载安装并自动重启，聊天记录不会丢失。';
+        $('updMsg').textContent = '发现新版本 v' + latest + '。点「立即更新」将下载安装并自动重启，聊天记录不会丢失。';
       } else {
-        $('updMsg').textContent = '发现新版本 v' + (d.latest || '') + '，但仅提供 7z 包，请到 GitHub Releases 页面手动下载。';
+        $('updMsg').textContent = '发现新版本 v' + latest + '，但仅提供 7z 包，请到 GitHub Releases 页面手动下载。';
       }
     }
   } catch (e) {
-    $('updMsg').textContent = '检查失败：' + (e.message || e);
+    toast('检查失败：' + (e.message || e));
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = old; }
     _updBusy = false;
@@ -4638,7 +4789,11 @@ async function stampUiRev() {
       el.title = `界面 rev ${d.rev} · ${String(d.mtime || '').slice(5, 16)}`;
     }
     const sidebarVersion = $('sidebarVersion');
-    if (sidebarVersion) sidebarVersion.textContent = versionText;
+    if (sidebarVersion) {
+      sidebarVersion.textContent = versionText;
+      sidebarVersion.classList.remove('has-dot');
+      if (window.__updLatest) showUpdateDot(window.__updLatest);
+    }
     console.log('[ui] rev', d.rev, d.mtime);
     setInterval(checkUiRev, 20000);
     silentUpdateCheck();    // 静默查一次新版本，有则在版本号旁挂红点

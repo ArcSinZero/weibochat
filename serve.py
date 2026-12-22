@@ -710,7 +710,11 @@ def on_push_dm(payload):
             touch_group_last(conn, conv, r["mid"], r["ts"], r["content"], commit=False,
                              system=is_system_row(r.get("recall"), r.get("type"), r.get("uid")))
             if sid != me:      # 自己发的私聊推送回来不加未读
-                from_other = True
+                # 系统提示仍入库/展示，但不算需要闪托盘的新聊天消息。
+                # 单聊的 sys_type 不在扁平字段里，需回看原始推送帧。
+                system = (is_system_row(r.get("recall"), r.get("type"), r.get("uid"))
+                          or bool(m.get("sys_type")))
+                from_other = not system
                 conn.execute("UPDATE groups SET unread=COALESCE(unread,0)+1 "
                              "WHERE group_id=?", (conv,))
         conn.commit()
@@ -840,9 +844,10 @@ def on_push(payload):
                 upsert_members(conn, gid, [{"uid": r["uid"]}], commit=False)
             touch_group_last(conn, gid, r["mid"], r["ts"], r["content"], commit=False,
                              system=is_system_row(r.get("recall"), r.get("type"), r.get("uid")))
-            # 自己发的消息也会通过推送回来，不应该给自己加未读
+            # 自己发的消息也会通过推送回来，不应该给自己加未读；
+            # 系统提示同样入库/展示，但不触发托盘闪烁。
             if not (r["uid"] and r["uid"] == _self_uid()):
-                from_other = True
+                from_other = not is_system_row(r.get("recall"), r.get("type"), r.get("uid"))
                 conn.execute("UPDATE groups SET unread=COALESCE(unread,0)+1 "
                              "WHERE group_id=?", (gid,))
         conn.commit()
@@ -1588,7 +1593,7 @@ _VERSION_HEADING = re.compile(r'^v(\d+\.\d+\.\d+|x\.x\.x)\b')
 def changelog_section(version):
     """取 changelog.txt 里与 version 对应的那一段正文（去掉标题行和分隔线）。
 
-    version 形如 '1.1.2'；匹配 changelog 里的 'v1.1.2 ...' 标题，
+    version 形如 '1.2.1'；匹配 changelog 里的 'v1.2.1 ...' 标题，
     读到下一个版本标题为止。找不到就返回空串，前端会给出提示。
     """
     f = resource_dir() / "changelog.txt"

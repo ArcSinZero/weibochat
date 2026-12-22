@@ -23,7 +23,7 @@ REQUEST_TIMEOUT = 8          # 秒
 
 
 def parse_ver(s):
-    """'v1.2.0' / '1.2.0-beta' → (1, 2, 0)；解析不出来返回 None。"""
+    """'v1.2.1' / '1.2.1-beta' → (1, 2, 1)；解析不出来返回 None。"""
     if not s:
         return None
     s = str(s).strip().lstrip("vV")

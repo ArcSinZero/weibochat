@@ -22,4 +22,4 @@ APP_NAME = "微博聊天"
 
 # 软件版本号：语义化 x.y.z
 # PATCH=修 bug / 文案样式，MINOR=新增可见功能，MAJOR=不兼容大改
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"

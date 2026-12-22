@@ -1,7 +1,7 @@
 # 微博聊天（weibochat）源码说明
 
 > 本文根据项目源码重新整理，未参考已有 README。  
-> 整理时的代码版本：`v1.1.2`（唯一版本来源：`version.py` 的 `APP_VERSION`）。  
+> 整理时的代码版本：`v1.2.1`（唯一版本来源：`version.py` 的 `APP_VERSION`）。  
 > 目标平台：Windows 桌面端；界面运行在本机 WebView2 中。
 
 ## 1. 项目是什么
@@ -373,7 +373,7 @@ weibochat/
 版本号统一在 `version.py`：
 
 ```python
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.1"
 ```
 
 窗口标题、托盘提示、设置页版本号和 `/api/ui_rev` 都从项目标识读取。不要在前端或业务代码中另写硬编码版本号。
