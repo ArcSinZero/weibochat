@@ -248,7 +248,7 @@ def main():
     # 始终直接打开主界面：未登录时界面里会显示扫码登录卡片（二维码由本地服务生成）
     window = webview.create_window(
         TITLE, VIEWER_URL,
-        width=900, height=700, min_size=(900, 700),
+        width=1280, height=720, min_size=(1280, 720),
         text_select=True,
         js_api=JsApi(app),
     )

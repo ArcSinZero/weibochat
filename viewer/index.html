@@ -70,6 +70,69 @@
          transition: background-color .18s ease, color .18s ease; }
   .layout { display: flex; height: 100vh; }
 
+  /* 右侧 AI 分析面板：默认展开，工具栏 AI 按钮可收起 */
+  .ai-panel { width: 400px; flex-shrink: 0; background: var(--panel);
+              border-left: 1px solid var(--border); display: flex; flex-direction: column;
+              overflow: hidden; transition: width .18s ease; }
+  .ai-panel.collapsed { width: 0; border-left-width: 0; }
+  .ai-head { height: 45px; flex-shrink: 0; display: flex; align-items: center; gap: 6px;
+             padding: 0 12px; border-bottom: 1px solid var(--border); }
+  .ai-head .ai-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+  .ai-head .ai-spacer { flex: 1; }
+  .ai-date { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px;
+             padding: 3px 7px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+             border: 1px solid var(--border); background: var(--bg); color: var(--muted); }
+  .ai-date:hover { color: var(--accent); }
+  .ai-date svg { flex-shrink: 0; }
+  .ai-hbtn { font-size: 11.5px; padding: 3px 7px; border-radius: 6px; cursor: pointer;
+             border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+             white-space: nowrap; }
+  .ai-hbtn:hover { color: var(--accent); }
+  .ai-hbtn.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  .ai-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
+             display: flex; flex-direction: column; gap: 10px; }
+  .ai-msg { font-size: 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+  .ai-msg.user { align-self: flex-end; max-width: 90%; padding: 7px 10px; border-radius: 8px;
+                 background: var(--mine); }
+  .ai-msg.bot { align-self: stretch; }
+  .ai-status { font-size: 11.5px; color: var(--muted); }
+  .ai-usage { font-size: 11px; color: var(--muted); align-self: flex-start; }
+  .ai-error { font-size: 12px; color: var(--accent); background: var(--accent-soft);
+              padding: 7px 10px; border-radius: 8px; }
+  .ai-cite { display: inline-block; font-size: 11px; padding: 0 5px; margin: 0 1px;
+             border-radius: 4px; background: var(--accent-soft); color: var(--accent);
+             border: 1px solid var(--border); cursor: pointer; }
+  .ai-cite:hover { text-decoration: underline; }
+  .ai-privacy { font-size: 12px; color: var(--muted); line-height: 1.8; padding: 10px;
+                background: var(--soft-bg); border-radius: 8px; }
+  .ai-privacy button { margin-top: 8px; }
+  .ai-quick { flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 8px; }
+  .ai-quick button { font-size: 11.5px; padding: 3px 8px; border-radius: 6px;
+                     border: 1px solid var(--border); background: var(--bg);
+                     color: var(--muted); cursor: pointer; }
+  .ai-quick button:hover { color: var(--accent); }
+  /* 发送栏与中间聊天区 .composer 同为 45px（1px 线 + 7px×2 内边距 + 30px 控件） */
+  .ai-foot { flex-shrink: 0; border-top: 1px solid var(--border); padding: 7px 12px; }
+  .ai-input-row { display: flex; gap: 6px; align-items: flex-end; }
+  .ai-input-row textarea { flex: 1; resize: none; min-height: 30px; max-height: 120px;
+                           overflow: hidden; padding: 4px 10px; border: 1px solid var(--border);
+                           border-radius: 8px; font: inherit; font-size: 13px;
+                           background: var(--bubble); color: var(--text);
+                           line-height: 20px;   /* 4+4+1+1+20 = 30px，整数对齐 */
+                           outline: none; }
+  .ai-input-row textarea:focus { border-color: var(--accent); }
+  .ai-input-row textarea:disabled { background: var(--disabled-bg); color: var(--muted); cursor: default; }
+  .ai-input-row button { height: 30px; padding: 0 10px; border-radius: 7px; cursor: pointer;
+                         border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .ai-input-row button:disabled { opacity: .5; cursor: default; }
+  .ai-set-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .ai-set-row label { font-size: 12.5px; color: var(--muted); min-width: 62px; }
+  .ai-set-row input, .ai-set-row select { padding: 5px 8px; border: 1px solid var(--border);
+                                          border-radius: 6px; background: var(--bg);
+                                          color: var(--text); font: inherit; font-size: 12.5px; }
+  #aiBaseUrl { width: 300px; } #aiModel { width: 160px; } #aiKey { width: 240px; }
+  .ai-set-msg { font-size: 11.5px; color: var(--muted); margin-top: 6px; min-height: 16px; }
+
   /* 侧栏 */
   .sidebar { width: 200px; background: var(--panel); border-right: 1px solid var(--border);
              padding: 0; overflow: hidden; flex-shrink: 0;
@@ -215,6 +278,15 @@
   .cal-d.today { color: var(--accent); font-weight: 600; }
   .cal-d.sel { background: var(--accent); color: #fff; font-weight: 600; }
   .cal-d.sel:hover { background: var(--accent); filter: brightness(1.05); }
+  /* 按当天非系统消息数每 200 条一档做 5 档热度背景：跟随聊天配色（--cal-heat） */
+  .cal-d { position: relative; isolation: isolate; }
+  .cal-d::before { content: ''; position: absolute; inset: 0; border-radius: 6px;
+                   background: var(--cal-heat, var(--accent)); z-index: -1; opacity: 0; }
+  .cal-d.lv1::before { opacity: .10; }
+  .cal-d.lv2::before { opacity: .20; }
+  .cal-d.lv3::before { opacity: .32; }
+  .cal-d.lv4::before { opacity: .46; }
+  .cal-d.lv5::before { opacity: .62; }
   .cal-foot { display: flex; justify-content: space-between; margin-top: 5px; }
   .cal-btn { border: none; background: transparent; color: var(--muted); font-size: 12px;
              cursor: pointer; padding: 2px 8px; border-radius: 5px; }
@@ -485,10 +557,16 @@
   /* 链式节点加背景色，和卡片式引用同色（var(--quote-bg)），各层统一不区分深浅。
      背景是「从链线到气泡最右」的通栏矩形，不是独立小卡片：
      节点用负 margin-left 把左缘推到链线处（list 的 border-left），再用等宽 padding-left
-     把文字推回原位，这样背景横向铺满整行、文字位置不变；上下只留 2px、无圆角、无层间距。 */
+     把文字推回原位，这样背景横向铺满整行、文字位置不变；上下只留 2px、无层间距。
+     整段背景右侧两角 5px 圆角、左侧贴链线保持直角：
+     只给首层右上、末层右下，中间层保持直角，避免每层各自圆角产生割裂缝隙；
+     只有一层时右侧两角圆、左侧两角直角。 */
   .q-chain-node { position: relative; margin-left: -15px; padding: 2px 0 2px 15px;
                   background: var(--quote-bg);
                   font-size: 14px; color: var(--quote-text); line-height: 20px; }
+  .q-chain-node:first-child { border-radius: 0 5px 0 0; }
+  .q-chain-node:last-child { border-radius: 0 0 5px 0; }
+  .q-chain-node:first-child:last-child { border-radius: 0 5px 5px 0; }
   /* 圆点精确压在链线上（链加粗到 3px、圆点缩到 9px 后重新算过）：
      线中心 = list 左缘 +1.5px（border-left 3px 的中点）；node 左缘因负 margin 已与 list 外缘重合，
      故圆点中心需在 node 左缘 +1.5px；圆点 9px 宽 → left = 1.5 - 4.5 = -3px。
@@ -996,6 +1074,21 @@
     --arrow: #6b747e;
     --arrow-hover: #9aa3ad;
   }
+
+  /* 日历热力条数分档色：跟随聊天配色方案（浅/深各一套）；默认雾蓝不挂 data-palette，
+     因此用 :not([data-palette]) 命中，避免回退到橙色 --accent */
+  :root:not([data-palette])                          { --cal-heat: #2f6f8f; }
+  :root[data-theme="dark"]:not([data-palette])       { --cal-heat: #6fb3d8; }
+  :root[data-palette="green"]                  { --cal-heat: #2f7a52; }
+  :root[data-theme="dark"][data-palette="green"]{ --cal-heat: #6fb894; }
+  :root[data-palette="amber"]                  { --cal-heat: #a85e32; }
+  :root[data-theme="dark"][data-palette="amber"]{ --cal-heat: #d99a6c; }
+  :root[data-palette="purple"]                 { --cal-heat: #6b5896; }
+  :root[data-theme="dark"][data-palette="purple"]{ --cal-heat: #a896d4; }
+  :root[data-palette="teal"]                   { --cal-heat: #2b746e; }
+  :root[data-theme="dark"][data-palette="teal"]{ --cal-heat: #6bbdb5; }
+  :root[data-palette="gray"]                   { --cal-heat: #4a5561; }
+  :root[data-theme="dark"][data-palette="gray"]{ --cal-heat: #9aa9b8; }
 </style>
 <script>
 /* 主题要在首帧前定下来，否则暗色启动会闪一下白 */
@@ -1080,6 +1173,13 @@ try {
       <button class="clear-btn" onclick="clearSearch()">清空</button>
     </div>
     <div class="composer">
+      <button class="side-btn" id="aiToggle" onclick="toggleAiPanel()" title="聊天助手（自带 API Key）">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+          <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/>
+        </svg>
+      </button>
       <button class="side-btn" id="sideToggle" onclick="toggleSidebar()">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <rect x="3" y="4" width="18" height="16" rx="2"/>
@@ -1126,6 +1226,46 @@ try {
     </div>
     <div id="dateCal" class="date-cal" style="display:none" onclick="event.stopPropagation()"></div>
   </main>
+  <aside id="aiPanel" class="ai-panel">
+    <div class="ai-head">
+      <span class="ai-title">聊天助手</span>
+      <button class="ai-date" id="aiDateBtn" onclick="openAiCal(event)" title="选择分析日期（热力图日历）">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="5" width="18" height="16" rx="2"/>
+          <line x1="16" y1="3" x2="16" y2="7"/>
+          <line x1="8" y1="3" x2="8" y2="7"/>
+          <line x1="3" y1="10" x2="21" y2="10"/>
+        </svg>
+        <span id="aiDateText"></span>
+      </button>
+      <span class="ai-spacer"></span>
+      <button class="ai-hbtn on" id="aiScopeGroup" onclick="setAiScope('group')">当前群</button>
+      <button class="ai-hbtn" id="aiScopeAll" onclick="setAiScope('all')">全部群</button>
+      <button class="ai-hbtn" onclick="clearAiHistory()" title="清空 AI 对话历史">清空</button>
+    </div>
+    <div class="ai-body" id="aiBody">
+      <div class="ai-privacy" id="aiPrivacy" style="display:none">
+        首次使用需要你自己的 AI 服务 API Key（在「设置 → 聊天助手」填写）。<br>
+        分析只发送所选范围的聊天文本给该服务商，不发送图片、媒体文件、微博登录凭据；密钥仅用 Windows DPAPI 加密保存在本机。<br>
+        <button class="ai-hbtn" onclick="acceptAiPrivacy()">我知道了，启用</button>
+      </div>
+      <div class="ai-status" id="aiIntro">先填好 API Key，再问关于聊天记录的问题。回答中的 [编号] 可点击跳回原消息。</div>
+    </div>
+    <div class="ai-quick">
+      <button onclick="askAi('总结这个群最近 100 条消息')">总结最近 100 条</button>
+      <button onclick="askAi('我最近错过了哪些重要讨论？')">我错过了什么</button>
+      <button onclick="askAi('最近有没有 @我 的消息？')">@我 的消息</button>
+      <button onclick="askAi('群主最近说了什么？')">群主说了什么</button>
+    </div>
+    <div class="ai-foot">
+      <div class="ai-input-row">
+        <textarea id="aiInput" rows="1" placeholder="问问聊天记录…（Enter 发送，Shift+Enter 换行）"
+                  onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();askAiFromInput();}"></textarea>
+        <button id="aiStop" style="display:none" onclick="stopAi()">停止</button>
+      </div>
+    </div>
+  </aside>
 </div>
 
 <div id="authMask" class="mask" style="display:none">
@@ -1191,6 +1331,41 @@ try {
       <label class="set-row" title="空降本群、成就解锁、社区规范"><input type="checkbox" data-sys="other" onchange="onSysToggle(this)">
         <span class="set-name">其他官方提示</span></label>
     </div>
+    <div class="set-title">聊天助手（使用你自己的 API Key）</div>
+    <div class="ai-set-row">
+      <label for="aiProvider">服务商</label>
+      <select id="aiProvider" onchange="onAiProvider(this)"></select>
+      <span id="aiKeyStatus" class="ai-set-msg" style="margin:0"></span>
+    </div>
+    <div class="ai-set-row">
+      <label for="aiBaseUrl">接口地址</label>
+      <input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1">
+    </div>
+    <div class="ai-set-row">
+      <label for="aiKey">API Key</label>
+      <input type="password" id="aiKey" placeholder="留空表示沿用已保存的密钥" autocomplete="off">
+      <button class="ai-hbtn" onclick="toggleAiKey()">显示/隐藏</button>
+    </div>
+    <div class="ai-set-row">
+      <label for="aiModel">模型名</label>
+      <input type="text" id="aiModel" placeholder="deepseek-chat">
+      <span style="font-size:11.5px;color:var(--muted)">需支持工具调用（tools）</span>
+    </div>
+    <div class="ai-set-row">
+      <label>安全上限</label>
+      <span style="font-size:12px;color:var(--muted)">单次最多</span>
+      <input type="text" id="aiMaxMessages" style="width:54px" title="单次最多读取多少条消息">
+      <span style="font-size:12px;color:var(--muted)">条 · 检索</span>
+      <input type="text" id="aiMaxSteps" style="width:48px" title="Agent 最多执行几轮工具调用">
+      <span style="font-size:12px;color:var(--muted)">步 · 每分钟</span>
+      <input type="text" id="aiCallsPerMin" style="width:48px" title="每分钟最多提问次数">
+      <span style="font-size:12px;color:var(--muted)">次</span>
+    </div>
+    <div class="ai-set-row">
+      <button onclick="saveAiConfig()">保存 AI 设置</button>
+      <button onclick="testAiConfig()">测试连接</button>
+    </div>
+    <div class="ai-set-msg" id="aiSetMsg"></div>
     <button id="syncBtn" onclick="startSync()">完全同步本会话</button>
     <div class="set-authrow">
       <button id="logoutBtn" onclick="doLogout(false)"
@@ -1439,8 +1614,8 @@ function renderGroupList() {
       box.appendChild(d);
       return;
     }
-    if (g.unread) unread[g.group_id] = g.unread;
-    if (g.owner_unread) ownerUnread[g.group_id] = g.owner_unread;
+    unread[g.group_id] = g.unread || 0;
+    ownerUnread[g.group_id] = g.owner_unread || 0;
     const d = document.createElement('div');
     d.className = 'group-item' + (g.group_id === currentGroup ? ' active' : '') +
                   (pinned.includes(String(g.group_id)) ? ' pinned' : '');
@@ -1490,11 +1665,16 @@ async function refreshGroupList() {
     // 未读 / 群主未读也一起对齐：后台同步是「一页一页往库里写」的，接口每次都现算
     // owner_unread，这里不接上的话红气泡要等整轮同步结束（loadGroups）才更新，
     // 补上千条历史时会「等半天」。
-    if (g.unread) unread[g.group_id] = g.unread;
-    if (g.owner_unread) ownerUnread[g.group_id] = g.owner_unread;
+    unread[g.group_id] = g.unread || 0;
+    ownerUnread[g.group_id] = g.owner_unread || 0;
   });
   renderBadges();
   resortGroupsDOM();
+  // 后台同步/断线补进来的新消息若已落在当前会话且用户就在底部，顺手推进读游标
+  if (currentGroup && (unread[currentGroup] || ownerUnread[currentGroup]) &&
+      !pendingNew && !hasFilter() && !hasNewer && isNearBottom()) {
+    clearUnread(currentGroup);
+  }
 }
 
 /* 和库对账：刷新左栏；当前群停在最底部时，把断线期间错过的消息追加进来 */
@@ -1660,6 +1840,8 @@ function toggleSearchbar() {
       tb.removeEventListener('transitionend', h);
     });
   } else {
+    // 收起时自动清空搜索内容（含关键词、日期、昵称与日历），恢复完整消息列表
+    clearSearch();
     // 收起：内联样式优先级高于类，max-height 必须也走内联归零，
     // 先固定当前高度为数值起点，再过渡到 0（auto→0 无法产生动画）
     tb.style.maxHeight = tb.getBoundingClientRect().height + 'px';
@@ -2105,6 +2287,7 @@ DROP_MAIN.addEventListener('drop', e => {
    优先用前端实时维护的 unread map（推送会增量更新），缺失时回退 groupsCache 里的服务端现算值。 */
 function foldedUnreadSum() {
   return foldedIds.reduce((sum, gid) => {
+    if (String(gid) === String(currentGroup)) return sum;   // 当前会话不亮左侧气泡
     if (Object.prototype.hasOwnProperty.call(unread, gid)) return sum + (unread[gid] || 0);
     const g = groupsCache.find(x => String(x.group_id) === String(gid));
     return sum + (g ? (Number(g.unread) || 0) : 0);
@@ -2118,15 +2301,19 @@ function renderBadges() {
     // 折叠入口不显示群主红气泡，未读气泡改为汇总值
     const ob = el.querySelector('.badge-owner');
     if (ob) ob.classList.remove('show');
-    const n = (el.dataset.folder === '1') ? foldedUnreadSum() : (unread[gid] || 0);
+    // 当前打开的会话不在左侧亮气泡：未看的新消息只由底部「有 N 条新消息」表达
+    const n = (el.dataset.folder === '1' || String(gid) === String(currentGroup))
+      ? (el.dataset.folder === '1' ? foldedUnreadSum() : 0)
+      : (unread[gid] || 0);
     if (b) {
       if (n > 0) { b.textContent = n > 99 ? '99+' : n; b.classList.add('show'); }
       else b.classList.remove('show');
     }
     // 群主未读：红色气泡在灰色未读气泡左侧（可在右键菜单里按群关闭）。
     // 折叠入口与私聊（卡片上有「私」标记）都不显示红气泡。
-    const on_ = (el.dataset.folder === '1' || el.querySelector('.gkind')) ? 0 :
-                (ownerAlertOff.includes(String(gid)) ? 0 : (ownerUnread[gid] || 0));
+    const on_ = (el.dataset.folder === '1' || el.querySelector('.gkind') ||
+                 String(gid) === String(currentGroup) ||
+                 ownerAlertOff.includes(String(gid))) ? 0 : (ownerUnread[gid] || 0);
     if (ob) {
       if (on_ > 0) { ob.textContent = on_ > 99 ? '99+' : on_; ob.classList.add('show'); }
       else ob.classList.remove('show');
@@ -2134,12 +2321,13 @@ function renderBadges() {
   });
 }
 
+/* 推进服务端本地已读游标（read_mid）。总是发请求，不能只看 unread[gid]——
+   群主红气泡或后台同步的新消息都可能让游标落后而 map 尚未反映。 */
 function clearUnread(gid) {
-  const had = unread[gid];
+  if (!gid || gid === FOLDER_GID) return;
   delete unread[gid];
   delete ownerUnread[gid];
   renderBadges();
-  if (!had) return;
   fetch('/api/read', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ group_id: gid })
@@ -2556,11 +2744,12 @@ function onPushMessage(d) {
   else unread[gid] = (unread[gid] || 0) + 1;
   if (d.owner_unread) ownerUnread = d.owner_unread;
   else {
-    // 兜底：推送帧没带 owner_unread 时按 sender 是否群主自行累加
-    // （入群通知长得像群主发言，类型上是 322 系统提示，用 isOwnerSpeech 排掉）
+    // 兜底：推送帧没带 owner_unread 时按 sender 是否群主自行累加，
+    // 与后端 NOT_SYS_SQL 同源用 msgMeta.special 排掉系统提示；群主是自己也不提醒
     const g0 = groupsCache.find(x => x.group_id === gid);
     if (g0 && d.msg && g0.owner && String(d.msg.sender_id) === String(g0.owner)
-        && isOwnerSpeech(d.msg)) {
+        && (!selfUid || String(g0.owner) !== String(selfUid))
+        && !msgMeta(d.msg).special) {
       ownerUnread[gid] = (ownerUnread[gid] || 0) + 1;
     }
   }
@@ -2624,6 +2813,7 @@ function onPushMessage(d) {
 }
 
 function jumpNew() {
+  if (currentGroup) clearUnread(currentGroup);   // 回到最新即已读，推进游标
   pendingNew = 0;
   hasNewer = false;
   farAboveLatest = false;
@@ -3057,24 +3247,21 @@ function colorOf(key) {
 }
 
 function msgMeta(m) {
+  let dmSys = false;
+  if (m.extra && typeof m.extra === 'string' && m.extra.includes('sys_type')) {
+    try { dmSys = !!JSON.parse(m.extra).sys_type; } catch (_) {}
+  }
   return {
     uid: String(m.sender_id || m.sender || ''),
     mine: !!(selfUid && String(m.sender_id || '') === selfUid),
     special: !!(m.recall || m.type === 100 || m.type === 322 || m.type === 344
-                || m.sender_id === '5394206608'),  // 粉丝群官方机器人：防诈公告/获得标识/升级播报等，一律按系统提示渲染
+                || m.sender_id === '5394206608' || dmSys),  // 粉丝群官方机器人：防诈公告/获得标识/升级播报等，一律按系统提示渲染
     day: (m.time_str || '').slice(0, 10),
     ts: Number(m.sort_ts || 0),
     quote: !!quoteOf(m),
     // 被后来一条「xxx 撤回了一条消息」覆盖的原消息：内容保留但划删除线
     revoked: !!(m.revoked && !m.recall),
   };
-}
-
-/* 群主未读红气泡只数「群主说的话」：入群/退群通知（type 322）的发送者就是群主
-   （「群主同意 xxx 加入群」也是），但那是系统提示、不是发言，不能点亮红气泡。
-   服务端 owner_unread_counts() 里用同一条规则（按 type 过滤）。 */
-function isOwnerSpeech(m) {
-  return !!m && Number(m.type) !== 322;
 }
 
 /* —— 系统提示分类（设置面板里可按类隐藏，存 localStorage，只影响本机显示） ——
@@ -4191,6 +4378,7 @@ async function maybeLoadNewer(force) {
       // 未读清零，气泡收起（现在就在最新处，没有更晚的消息可回）
       inContextView = false;
       pendingNew = 0;
+      if (currentGroup) clearUnread(currentGroup);
     }
     updateNewPill();
   } finally {
@@ -4204,6 +4392,11 @@ $('msgs').addEventListener('scroll', () => {
   const box = $('msgs');
   if (box.scrollTop < 40) maybeLoadOlder();
   else if (isNearBottom()) maybeLoadNewer();
+  // 手动滚回底部且确实看到了最新消息：推进已读游标，避免切走后再亮气泡
+  if (currentGroup && isNearBottom() && (unread[currentGroup] || ownerUnread[currentGroup]) &&
+      !inContextView && !hasFilter() && !hasNewer && !pendingNew) {
+    clearUnread(currentGroup);
+  }
   // 向上翻出 100 条以上也挂「回到最新消息」；滚回底部后自动收起
   queuePillUpdate();
   // 「回到历史消息」气泡：手动滚回底部（自己翻到最新了）就自动收起
@@ -4382,6 +4575,9 @@ $('date').addEventListener('keydown', e => { if (e.key === 'Enter') searchNow();
 const CAL_MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月',
                     '七月', '八月', '九月', '十月', '十一月', '十二月'];
 let calY = 0, calM = 0;
+let calCounts = {}, calCountsKey = '';
+let calMode = 'search', calAnchor = null;   // search=聊天搜索栏 / ai=AI 面板日期选择
+let aiDate = '';                            // AI 面板选定日期，默认今天
 
 function calKey(y, m, d) {
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -4390,32 +4586,75 @@ function todayKey() {
   const n = new Date();
   return calKey(n.getFullYear(), n.getMonth() + 1, n.getDate());
 }
-function openCal() {
-  const v = $('date').value.trim();
+function openCal(anchor, mode) {
+  calMode = mode || 'search';
+  calAnchor = anchor || $('date');
+  const v = calMode === 'ai' ? aiDate : $('date').value.trim();
   const m = v.match(/^(\d{4})-(\d{1,2})/);
   if (m) { calY = +m[1]; calM = +m[2]; }
   else { const n = new Date(); calY = n.getFullYear(); calM = n.getMonth() + 1; }
   const el = $('dateCal');
   renderCal();
+  loadCalCounts();
   el.style.display = 'block';   // 先显示再量尺寸，offsetWidth 才有值
-  const r = $('date').getBoundingClientRect();
+  const r = calAnchor.getBoundingClientRect();
   el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + 'px';
-  // 日历下沿贴住搜索行顶部，间距与昵称补全下拉一致（4px）
-  const barTop = document.querySelector('.toolbar').getBoundingClientRect().top;
-  el.style.top = Math.max(8, barTop - el.offsetHeight - 4) + 'px';
+  if (calMode === 'ai') {
+    // AI 栏在右侧，日历贴在按钮下方；搜索栏可能收起，不能用 .toolbar 定位
+    el.style.top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - el.offsetHeight - 8)) + 'px';
+  } else {
+    // 日历下沿贴住搜索行顶部，间距与昵称补全下拉一致（4px）
+    const barTop = document.querySelector('.toolbar').getBoundingClientRect().top;
+    el.style.top = Math.max(8, barTop - el.offsetHeight - 4) + 'px';
+  }
+}
+function openAiCal(e) {
+  if (e) e.stopPropagation();
+  if ($('dateCal').style.display !== 'none') { closeCal(); return; }
+  openCal($('aiDateBtn'), 'ai');
 }
 function closeCal() { $('dateCal').style.display = 'none'; }
+
+function calHeatLevels(map) {
+  // 固定绝对条数分 5 档（每 200 条一档）：1-200 / 201-400 / 401-600 / 601-800 / 801+；0 条不着色
+  const out = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (!v || v <= 0) continue;
+    out[k] = Math.min(5, Math.ceil(v / 200));
+  }
+  return out;
+}
+
+async function loadCalCounts() {
+  const gid = currentGroup || '';
+  const from = calKey(calY, calM, 1);
+  const to = calKey(calY, calM, new Date(calY, calM, 0).getDate());
+  const key = gid + '|' + from;
+  if (calCountsKey === key) return;
+  calCountsKey = key;
+  try {
+    const d = await (await fetch('/api/calendar/counts?group_id=' + encodeURIComponent(gid)
+      + '&from=' + from + '&to=' + to)).json();
+    if (calCountsKey !== key) return;   // 期间翻月/切群，丢弃过期响应
+    calCounts = d.days || {};
+    renderCal();
+  } catch (e) { calCounts = {}; }
+}
 
 function renderCal() {
   const days = new Date(calY, calM, 0).getDate();
   const start = new Date(calY, calM - 1, 1).getDay();   // 0 = 周日（与网页版日历一致）
-  const sel = $('date').value.trim().slice(0, 10);
+  const sel = calMode === 'ai' ? aiDate : $('date').value.trim().slice(0, 10);
   const tk = todayKey();
+  const lv = calHeatLevels(calCounts);
   let cells = '';
   for (let i = 0; i < start; i++) cells += '<span></span>';
   for (let d = 1; d <= days; d++) {
     const key = calKey(calY, calM, d);
-    cells += `<span class="cal-d${key === sel ? ' sel' : ''}${key === tk ? ' today' : ''}" data-d="${key}">${d}</span>`;
+    const cnt = calCounts[key] || 0;
+    const lvCls = lv[key] ? ' lv' + lv[key] : '';
+    const title = cnt ? ` title="${key}：${cnt} 条"` : '';
+    cells += `<span class="cal-d${key === sel ? ' sel' : ''}${key === tk ? ' today' : ''}${lvCls}" data-d="${key}"${title}>${d}</span>`;
   }
   // 固定 6 行（42 格）：不足补空行，避免不同月份日历窗口高度跳动
   for (let i = start + days; i < 42; i++) cells += '<span></span>';
@@ -4431,25 +4670,39 @@ function renderCal() {
     <div class="cal-week"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
     <div class="cal-grid">${cells}</div>
     <div class="cal-foot">
-      <button class="cal-btn" data-a="clear">清除</button>
+      <button class="cal-btn" data-a="clear"${calMode === 'ai' ? ' style="display:none"' : ''}>清除</button>
       <button class="cal-btn" data-a="today">今天</button>
     </div>`;
   el.querySelectorAll('.cal-nav').forEach(b => b.onclick = () => {
     calM += Number(b.dataset.n);
     if (calM > 12) { calM -= 12; calY++; }
     if (calM < 1)  { calM += 12; calY--; }
+    calCounts = {};
     renderCal();
+    loadCalCounts();
   });
   el.querySelectorAll('.cal-d').forEach(s => s.onclick = () => {
-    $('date').value = s.dataset.d;
-    closeCal();
-    load();
+    if (calMode === 'ai') {
+      aiDate = s.dataset.d;
+      $('aiDateText').textContent = aiDate;
+      closeCal();
+    } else {
+      $('date').value = s.dataset.d;
+      closeCal();
+      load();
+    }
   });
   el.querySelectorAll('.cal-btn').forEach(b => b.onclick = () => {
-    if (b.dataset.a === 'clear') $('date').value = '';
-    else $('date').value = todayKey();
-    closeCal();
-    load();
+    const d = b.dataset.a === 'clear' ? '' : todayKey();
+    if (calMode === 'ai') {
+      aiDate = d || todayKey();
+      $('aiDateText').textContent = aiDate;
+      closeCal();
+    } else {
+      $('date').value = d;
+      closeCal();
+      load();
+    }
   });
 }
 $('date').addEventListener('mousedown', e => {
@@ -4461,9 +4714,11 @@ $('date').addEventListener('focus', () => {
 });
 document.addEventListener('mousedown', e => {
   if (e.target.closest && e.target.closest('#dateCal')) return;
-  if (e.target === $('date')) return;
+  if (e.target === $('date') || (e.target.closest && e.target.closest('#aiDateBtn'))) return;
   closeCal();
 });
+aiDate = todayKey();
+$('aiDateText').textContent = aiDate;
 (async () => {
   await checkAuth();
   if (loggedIn) {
@@ -4484,6 +4739,7 @@ document.addEventListener('mousedown', e => {
   stampUiRev();           // 把服务端那份 index.html 的指纹写进设置面板
   loadPrefs();            // 设置里「点叉的行为」
   applyQuoteStyleUi();    // 设置里「引用显示方式」
+  await initAi();         // 右侧 AI 面板（默认展开）
 })();
 
 /* 把「服务端磁盘上这份前端」的指纹写进设置面板底部，并盯住它。
@@ -4837,6 +5093,339 @@ async function autoStartSync() {
   } catch (e) {}
   lastSyncPhase = null;
   pollSync();
+}
+
+/* ==================== 右侧 AI 辅助分析（BYOK，只读 Agent） ==================== */
+let aiCfg = null;
+let aiScope = 'group';          // group = 当前群 / all = 全部群
+let aiCitations = {};           // [n] -> {mid, group_id, ...}
+let aiAbort = null;
+let aiRunning = false;
+let aiEstTimer = null;
+
+function aiBody() { return $('aiBody'); }
+function aiScroll() { const b = aiBody(); b.scrollTop = b.scrollHeight; }
+
+function toggleAiPanel() {
+  const p = $('aiPanel');
+  const open = p.classList.toggle('collapsed');
+  localStorage.setItem('wb_ai_open', open ? '0' : '1');
+}
+
+function setAiScope(s) {
+  aiScope = s === 'all' ? 'all' : 'group';
+  $('aiScopeGroup').classList.toggle('on', aiScope === 'group');
+  $('aiScopeAll').classList.toggle('on', aiScope === 'all');
+}
+
+async function initAi() {
+  const saved = localStorage.getItem('wb_ai_open');
+  // 默认展开（用户要求），仅当用户手动收起过才记住收起状态
+  if (saved === '0') $('aiPanel').classList.add('collapsed');
+  await loadAiConfig();
+}
+
+async function loadAiConfig() {
+  try {
+    aiCfg = await fetchJSON('/api/ai/config');
+    fillAiForm(aiCfg);
+  } catch (e) { aiCfg = null; }
+  const privacyEl = $('aiPrivacy');
+  const intro = $('aiIntro');
+  if (!aiCfg) {
+    if (privacyEl) privacyEl.style.display = 'none';
+    if (intro) intro.textContent = 'AI 配置读取失败，请重启程序后重试。';
+    return;
+  }
+  if (privacyEl) privacyEl.style.display = aiCfg.privacy_accepted ? 'none' : 'block';
+  if (intro) {
+    intro.textContent = (!aiCfg.configured || !aiCfg.privacy_accepted)
+      ? '请先在「设置 → 聊天助手」填写你自己的 API Key，并在上方确认隐私说明。'
+      : '已就绪。回答中的 [编号] 可点击跳回原消息；AI 生成内容请核对原文。';
+  }
+}
+
+function fillAiForm(c) {
+  if (!c) return;
+  const sel = $('aiProvider');
+  sel.innerHTML = '';
+  Object.entries(c.providers || {}).forEach(([k, v]) => {
+    const o = document.createElement('option');
+    o.value = k; o.textContent = v.label || k;
+    sel.appendChild(o);
+  });
+  sel.value = c.provider || 'deepseek';
+  $('aiBaseUrl').value = c.base_url || '';
+  $('aiModel').value = c.model || '';
+  $('aiKey').value = '';
+  $('aiKeyStatus').textContent = c.has_key ? `已保存密钥（尾号 ${c.key_tail || '****'}）` : '尚未保存密钥';
+  $('aiMaxMessages').value = c.max_messages_per_ask || 200;
+  $('aiMaxSteps').value = c.max_steps || 6;
+  $('aiCallsPerMin').value = c.max_calls_per_min || 10;
+}
+
+function onAiProvider(sel) {
+  const p = (aiCfg && aiCfg.providers && aiCfg.providers[sel.value]) || {};
+  if (p.base_url !== undefined) $('aiBaseUrl').value = p.base_url || '';
+  if (p.model !== undefined) $('aiModel').value = p.model || '';
+}
+
+function toggleAiKey() {
+  const el = $('aiKey');
+  el.type = el.type === 'password' ? 'text' : 'password';
+}
+
+function collectAiForm() {
+  return {
+    provider: $('aiProvider').value,
+    base_url: $('aiBaseUrl').value.trim(),
+    api_key: $('aiKey').value.trim(),
+    model: $('aiModel').value.trim(),
+    max_messages_per_ask: parseInt($('aiMaxMessages').value, 10) || 200,
+    max_steps: parseInt($('aiMaxSteps').value, 10) || 6,
+    max_calls_per_min: parseInt($('aiCallsPerMin').value, 10) || 10,
+  };
+}
+
+async function saveAiConfig() {
+  const msg = $('aiSetMsg');
+  try {
+    const r = await (await fetch('/api/ai/config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(collectAiForm())
+    })).json();
+    if (!r.ok) { msg.textContent = r.error || '保存失败'; return; }
+    aiCfg = r.config;
+    fillAiForm(aiCfg);
+    msg.textContent = '已保存（密钥已加密存本机）';
+    if (aiCfg.privacy_accepted) {
+      $('aiPrivacy').style.display = 'none';
+      $('aiIntro').textContent = aiCfg.configured
+        ? '已就绪。回答中的 [编号] 可点击跳回原消息；AI 生成内容请核对原文。'
+        : '请填写完整的接口地址、模型名和 API Key。';
+    }
+    } catch (e) { msg.textContent = '保存失败：' + e.message; }
+}
+
+async function testAiConfig() {
+  const msg = $('aiSetMsg');
+  msg.textContent = '正在测试连接…';
+  try {
+    const r = await (await fetch('/api/ai/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(collectAiForm())
+    })).json();
+    msg.textContent = (r.ok ? '✓ ' : '✕ ') + (r.message || '未知结果');
+  } catch (e) { msg.textContent = '测试失败：' + e.message; }
+}
+
+async function acceptAiPrivacy() {
+  try {
+    const r = await (await fetch('/api/ai/config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ privacy_accepted: true })
+    })).json();
+    aiCfg = r.config;
+    $('aiPrivacy').style.display = 'none';
+    $('aiIntro').textContent = aiCfg.configured
+      ? '已就绪。回答中的 [编号] 可点击跳回原消息；AI 生成内容请核对原文。'
+      : '请先在「设置 → 聊天助手」填写你自己的 API Key。';
+  } catch (e) { toast('启用失败'); }
+}
+
+function fmtTokens(n) {
+  n = Number(n) || 0;
+  if (n >= 999950) return (n / 1000000).toFixed(1) + 'M';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+  return String(Math.round(n));
+}
+function fmtDuration(ms) {
+  const s = Math.max(0, ms) / 1000;
+  if (s < 60) return s.toFixed(1) + 's';
+  const all = Math.round(s);
+  return `${Math.floor(all / 60)}分${String(all % 60).padStart(2, '0')}秒`;
+}
+
+function addAiNode(cls, html) {
+  const el = document.createElement('div');
+  el.className = 'ai-msg ' + cls;
+  if (html !== undefined) el.innerHTML = html;
+  aiBody().appendChild(el);
+  aiScroll();
+  return el;
+}
+
+function addAiStatus(text) {
+  const el = document.createElement('div');
+  el.className = 'ai-status';
+  el.textContent = text;
+  aiBody().appendChild(el);
+  aiScroll();
+  return el;
+}
+
+function renderAiText(text, citations) {
+  const map = citations || aiCitations || {};
+  return esc(text).replace(/\[(\d+)\]/g, (m, n) => {
+    const c = map[n];
+    return c ? `<span class="ai-cite" title="${esc(c.group_name)} · ${esc(c.sender)} · ${esc(c.time)}" ` +
+      `onclick="jumpAiCitation(${n})">[${n}]</span>` : m;
+  });
+}
+
+async function jumpAiCitation(n) {
+  const c = aiCitations[n];
+  if (!c) return;
+  if (c.group_id !== currentGroup) {
+    selectGroup(c.group_id);
+    await new Promise(r => setTimeout(r, 180));
+  }
+  $('kw').value = ''; $('date').value = ''; $('sender').value = '';
+  senderUid = ''; closeSenderList(); closeCal();
+  const msgs = await fetchJSON(
+    `/api/messages?group_id=${encodeURIComponent(c.group_id)}` +
+    `&around_mid=${encodeURIComponent(c.mid)}&limit=${PAGE * 2}`);
+  if (!msgs || !msgs.length) { toast('没能定位到这条消息'); return; }
+  showContext(msgs, c.mid);
+  const row = document.querySelector(`#msgs [data-mid="${cssEscId(c.mid)}"]`);
+  if (row) flashRow(row);
+  else toast('已载入附近的消息，但这条被隐藏了');
+}
+
+$('aiInput').addEventListener('input', () => {
+  const t = $('aiInput');
+  t.style.height = 'auto';
+  const full = t.scrollHeight;
+  t.style.height = Math.min(full, 120) + 'px';
+  t.style.overflowY = full > 120 ? 'auto' : 'hidden';
+});
+
+function askAiFromInput() {
+  const el = $('aiInput');
+  const q = el.value.trim();
+  if (!q || aiRunning) return;
+  el.value = '';
+  el.dispatchEvent(new Event('input'));   // 恢复单行高度
+  askAi(q);
+}
+
+function stopAi() {
+  if (aiAbort) aiAbort.abort();
+  if (aiAbort) fetch('/api/ai/stop', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ run_id: aiAbort.runId })
+  }).catch(() => {});
+}
+
+async function askAi(question) {
+  if (aiRunning) return;
+  if (!aiCfg || !aiCfg.configured || !aiCfg.privacy_accepted) {
+    toast('请先在设置里配置 API Key 并确认隐私说明');
+    openSettings();
+    return;
+  }
+  const t0 = performance.now();
+  aiRunning = true;
+  aiCitations = {};
+  $('aiStop').style.display = '';
+  addAiNode('user', esc(question));
+  const statusEl = addAiStatus('正在分析…');
+  const botEl = addAiNode('bot', '');
+  const ctx = { botEl, rawText: '', usage: null };
+  const ctrl = new AbortController();
+  ctrl.runId = '';
+  aiAbort = ctrl;
+  try {
+    const res = await fetch('/api/ai/ask', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question,
+        group_id: aiScope === 'group' ? (currentGroup || '') : '',
+        date: aiDate,
+        // 日历已算好的当前群当天非系统消息条数，直接给模型，避免逐条计数
+        local_count: (aiScope === 'group' && calCounts && aiDate in calCounts)
+          ? calCounts[aiDate] : null
+      }),
+      signal: ctrl.signal
+    });
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, '\n');
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) !== -1) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        let ev = 'message', data = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) ev = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += line.slice(5).trim();
+        }
+        if (!data) continue;
+        let obj;
+        try { obj = JSON.parse(data); } catch (e) { continue; }
+        if (ev === 'status') {
+          statusEl.textContent = obj.text || '';
+          if (obj.run_id) ctrl.runId = obj.run_id;
+        } else if (ev === 'tool') {
+          statusEl.textContent = `已调用 ${obj.name}：${obj.summary || ''}`;
+        } else if (ev === 'delta') {
+          ctx.rawText += obj.text || '';
+          botEl.innerHTML = renderAiText(ctx.rawText, aiCitations);
+          aiScroll();
+        } else if (ev === 'citations') {
+          (obj.map || []).forEach(c => { aiCitations[c.n] = c; });
+          botEl.innerHTML = renderAiText(ctx.rawText, aiCitations);
+          aiScroll();
+        } else if (ev === 'error') {
+          statusEl.remove();
+          botEl.className = 'ai-msg error';
+          botEl.textContent = obj.message || '分析失败';
+        } else if (ev === 'done') {
+          statusEl.textContent = '';
+          ctx.usage = obj.usage || null;
+        }
+      }
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') {
+      statusEl.remove();
+      botEl.className = 'ai-msg error';
+      botEl.textContent = '连接中断：' + e.message;
+    }
+  } finally {
+    if (statusEl.parentNode && !statusEl.textContent.trim()) statusEl.remove();
+    if (!ctx.rawText && !botEl.textContent.trim()) botEl.remove();
+    aiRunning = false;
+    aiAbort = null;
+    $('aiStop').style.display = 'none';
+    if (ctx.rawText) addAiStatus('AI 生成，请点 [编号] 核对原文');
+    if (ctx.rawText || ctx.usage) {
+      const u = ctx.usage;
+      const total = u ? (Number(u.total_tokens) ||
+        (Number(u.prompt_tokens) || 0) + (Number(u.completion_tokens) || 0)) : 0;
+      const usageEl = document.createElement('div');
+      usageEl.className = 'ai-usage';
+      usageEl.textContent = (total
+        ? `tokens：输入 ${fmtTokens(u.prompt_tokens)} / 输出 ${fmtTokens(u.completion_tokens)} / 合计 ${fmtTokens(total)}`
+        : 'tokens：本次模型未返回用量') + ` · 耗时 ${fmtDuration(performance.now() - t0)}`;
+      usageEl.title = '本次对话所有模型请求累计与实际运行时间';
+      aiBody().appendChild(usageEl);
+      aiScroll();
+    }
+    }
+}
+
+async function clearAiHistory() {
+  try { await fetch('/api/ai/history', { method: 'DELETE' }); } catch (e) {}
+  aiBody().querySelectorAll('.ai-msg, .ai-status, .ai-usage').forEach(el => el.remove());
+  const intro = $('aiIntro');
+  if (intro) intro.textContent = '已清空对话。回答中的 [编号] 可点击跳回原消息。';
+  aiCitations = {};
+  toast('AI 对话已清空');
 }
 </script>
 </body>

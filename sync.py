@@ -27,9 +27,9 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT))
 from store import (NOT_SYS_SQL, _preview, get_conn, get_sync,  # noqa: E402
-                   is_system_row, touch_group_last, touch_sync, update_group,
-                   upsert_group, upsert_members, upsert_message, upsert_user,
-                   upsert_users)
+                   is_system_row, seed_read_mid, touch_group_last, touch_sync,
+                   update_group, upsert_group, upsert_members, upsert_message,
+                   upsert_user, upsert_users)
 
 USER_DATA = ROOT / "user_data"
 CHAT_URL = "https://api.weibo.com/chat"
@@ -118,7 +118,7 @@ def parse_created_at(s):
 
 
 def apply_contacts(conn, groups):
-    """把会话列表里的快照写进库（未读数以服务端为准）。
+    """把会话列表里的名称/时间/预览快照写进库（未读不用服务端值）。
 
     member_count 不在这里写：contacts 里常是 0（无数据），真实成员数由
     query_group（sync_meta）维护，避免互相覆盖。
@@ -140,9 +140,8 @@ def apply_contacts(conn, groups):
             "SELECT content FROM messages WHERE group_id=? AND " + NOT_SYS_SQL +
             " ORDER BY CAST(msg_key AS INTEGER) DESC LIMIT 1", (g["gid"],)).fetchone()
         preview = _preview(prev["content"]) if prev else None
-        # 未读数是服务端权威值，无条件写
-        conn.execute("UPDATE groups SET unread=? WHERE group_id=?",
-                     (g.get("unread"), g["gid"]))
+        # 未读改由本地 read_mid 游标推导，contacts.unread_count 不再写入：
+        # 它是服务端缓存值，含系统提示且常滞后，写回会让已读气泡反复复活。
         c_mid, c_ts = g.get("last_mid"), g.get("last_msg_at")
         if not c_mid and not c_ts:
             continue
@@ -508,6 +507,8 @@ async def sync_dm(backend, conn, uid: str, name: str, known_max: int = 0,
         n, oldest, newest = save_dm_page(conn, uid, msgs)
         total_new += n
         newest_seen = max(newest_seen, newest or 0)
+        if page_no == 0:
+            seed_read_mid(conn, uid, top=newest, commit=False)
 
         if oldest_seen is not None and oldest is not None and oldest >= oldest_seen:
             break  # 没有更早的消息了
@@ -571,6 +572,10 @@ async def sync_group(page, conn, gid: str, name: str, known_max: int = 0,
         n, oldest, newest = save_page(conn, gid, msgs)
         total_new += n
         newest_seen = max(newest_seen, newest or 0)
+        # 新会话首次同步：把第一页最新 mid 作为已读起点，避免把首次拉到的
+        # 最近 7 天历史全部算成未读；后续新到的消息才会亮气泡。
+        if page_no == 0:
+            seed_read_mid(conn, gid, top=newest, commit=False)
 
         if oldest_seen == oldest:
             break  # 没有更早的消息了

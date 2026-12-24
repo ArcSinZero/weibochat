@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from paths import data_dir  # noqa: E402
 
 DB_PATH = data_dir() / "chat.db"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 
 # 显示名方式（用户可在设置里切换，存 meta.name_mode）：
 #   both   —— 群昵称(微博昵称)，与微博网页端一致（默认）
@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS groups (
     last_msg_at REAL,
     last_preview TEXT,
     unread INTEGER DEFAULT 0,
+    read_mid TEXT,             -- 本地已读游标：未读 = msg_key > read_mid 的非系统消息
     begin_mid TEXT,
     owner TEXT,
     create_time INTEGER,
@@ -124,6 +125,8 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_msg_group_time ON messages(group_id, sort_ts);
 CREATE INDEX IF NOT EXISTS idx_msg_sender ON messages(group_id, sender_id);
+-- 未读游标按数值 mid 比较，表达式索引避免每次全表扫消息
+CREATE INDEX IF NOT EXISTS idx_msg_group_midnum ON messages(group_id, CAST(msg_key AS INTEGER));
 CREATE TABLE IF NOT EXISTS media (
     fid TEXT PRIMARY KEY,
     gid TEXT,
@@ -168,6 +171,41 @@ CREATE TABLE IF NOT EXISTS revoked_local (
     PRIMARY KEY (group_id, msg_key)
 );
 CREATE INDEX IF NOT EXISTS idx_members_uid ON group_members(uid);
+
+-- 聊天内容中文检索：FTS5 trigram 外部内容表，触发器随 messages 新增同步维护。
+-- upsert_message 用 ON CONFLICT DO NOTHING，只有真正新增才触发 AFTER INSERT。
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    content, content='messages', content_rowid='id', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+
+-- 右侧 AI 分析的会话历史与摘要缓存（纯本地，登出清空时一并删除）
+CREATE TABLE IF NOT EXISTS ai_sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT,
+    scope TEXT,
+    created_at REAL,
+    updated_at REAL
+);
+CREATE TABLE IF NOT EXISTS ai_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT,
+    role TEXT,
+    content TEXT,
+    citations TEXT,
+    tool_log TEXT,
+    created_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_turns_session ON ai_turns(session_id, id);
+CREATE TABLE IF NOT EXISTS ai_summary_cache (
+    cache_key TEXT PRIMARY KEY,
+    summary TEXT,
+    model TEXT,
+    max_mid INTEGER,
+    created_at REAL
+);
 """
 
 _MISSING_MSG_COLS = (
@@ -178,7 +216,8 @@ _MISSING_MSG_COLS = (
 )
 _MISSING_GROUP_COLS = (
     ("last_mid", "TEXT"), ("last_msg_at", "REAL"), ("last_preview", "TEXT"),
-    ("unread", "INTEGER DEFAULT 0"), ("begin_mid", "TEXT"), ("owner", "TEXT"),
+    ("unread", "INTEGER DEFAULT 0"), ("read_mid", "TEXT"),
+    ("begin_mid", "TEXT"), ("owner", "TEXT"),
     ("create_time", "INTEGER"),
     # 会话类型：group=群聊 / user=单聊（含官方账号推送）。老库默认全是群聊
     ("kind", "TEXT DEFAULT 'group'"),
@@ -214,17 +253,40 @@ def _migrate(conn):
     # 会话类型：老库（没有 kind 列或值为空）一律按群聊处理
     conn.execute("UPDATE groups SET kind='group' WHERE kind IS NULL OR kind=''")
 
+    # 升级到游标模式：老库没有 read_mid，以当前本地最新 mid 作为已读位置，
+    # 避免把历史消息一次性全算成未读（升级后新到的消息才会亮气泡）。
+    _backfill_read_mid(conn)
+
     ver = conn.execute("PRAGMA user_version").fetchone()[0]
     if ver < SCHEMA_VERSION:
         _backfill(conn)
+        if ver < 4:
+            # 首次升级到 FTS5：回填全部历史消息；之后由触发器增量维护
+            conn.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
+
+
+def _backfill_read_mid(conn):
+    """给尚未初始化读游标的会话按当前本地最大 mid 播种（幂等）。"""
+    rows = conn.execute(
+        "SELECT g.group_id, "
+        " (SELECT MAX(CAST(msg_key AS INTEGER)) FROM messages WHERE group_id=g.group_id) AS top "
+        "FROM groups g WHERE g.read_mid IS NULL OR g.read_mid=''"
+    ).fetchall()
+    for r in rows:
+        conn.execute(
+            "UPDATE groups SET read_mid=?, unread=0 WHERE group_id=?",
+            (str(r["top"] or 0), r["group_id"]))
+    if rows:
+        conn.commit()
 
 
 # 系统提示判定：与前端 msgMeta.special 同源（recall / type 100,322,344 / 官方机器人）
 # 左栏预览、未读数、群主未读数都走这一套，避免几处口径漂移。
 NOT_SYS_SQL = ("COALESCE(recall,0)=0 AND COALESCE(type,0) NOT IN (100,322,344) "
-               "AND COALESCE(sender_id,'') <> '5394206608'")
+               "AND COALESCE(sender_id,'') <> '5394206608' "
+               "AND COALESCE(json_extract(extra,'$.sys_type'),0)=0")
 
 
 def is_system_row(recall=None, type_=None, sender_id=None):
@@ -547,94 +609,97 @@ def preview_map(conn):
     return out
 
 
-def _read_caught_up(conn):
-    """服务端已读位置(last_read_mid)已追平本地最新入库消息的会话 gid 集合。
+def _mid_int(v):
+    """把 mid 字符串安全转成整数；空/非法值当 0。"""
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
 
-    contacts 快照的 unread_count 是服务端缓存值，网页端读过之后可能仍滞后，
-    导致每次启动同步又把这个陈旧未读写回本地 groups.unread，气泡每次都冒出来。
-    若服务端记录的已读 mid 已 >= 本地最新消息 mid，说明这个「未读」是脏数据，
-    展示时应抹成 0（不入库逻辑，只在展示层挡，避免真未读被误清）。
 
-    last_read_mid 为空/0、或本地无消息时不判定，避免误伤正常未读。
+def seed_read_mid(conn, gid, top=None, commit=True):
+    """新会话首次入库时给 read_mid 播种，只写一次，绝不后退。
+
+    top 传入首次拉到的最新 mid（避免把首次同步的一整批历史算成未读）；
+    不传则取本地当前最大 mid。
     """
-    caught = set()
-    rows = conn.execute(
-        "SELECT s.gid AS gid, s.last_read_mid AS lrm, "
-        " (SELECT MAX(CAST(msg_key AS INTEGER)) FROM messages "
-        "  WHERE group_id=s.gid) AS maxmid "
-        "FROM sync_state s").fetchall()
-    for r in rows:
-        lrm, maxmid = r["lrm"], r["maxmid"]
-        if not lrm or not maxmid:
-            continue
-        try:
-            if int(lrm) >= int(maxmid):
-                caught.add(str(r["gid"]))
-        except (TypeError, ValueError):
-            continue
-    return caught
+    gid = str(gid)
+    row = conn.execute(
+        "SELECT read_mid FROM groups WHERE group_id=?", (gid,)).fetchone()
+    if not row or row["read_mid"]:
+        return
+    if top is None:
+        top = conn.execute(
+            "SELECT MAX(CAST(msg_key AS INTEGER)) FROM messages WHERE group_id=?",
+            (gid,)).fetchone()[0]
+    conn.execute(
+        "UPDATE groups SET read_mid=?, unread=0 WHERE group_id=? "
+        "AND (read_mid IS NULL OR read_mid='')", (str(_mid_int(top)), gid))
+    if commit:
+        conn.commit()
 
 
-def unread_counts(conn):
-    """各群未读数，排除系统提示（升级/进群/新微博/防诈/标识/撤回等）。
+def mark_read(conn, gid, commit=True):
+    """把本地已读游标推进到该会话当前最大 mid（只进不退）。
 
-    groups.unread 来自两处：contacts 快照直接写微博给的未读数（含系统提示），
-    以及实时推送无差别 +1。所以这里不信任该计数本身，改为展示时从库里现算：
-    取最近 unread 条消息，数其中「不是系统提示」的条数——与 owner_unread_counts
-    同一口径。系统提示判定须与前端 msgMeta.special 保持一致：
-      recall=1（type 344 / sub_type 101）、type ∈ {100,322,344}、
-      sender_id=5394206608（官方机器人：防诈/升级/标识播报）。
+    未读由 read_mid 推导，不再依赖 groups.unread 计数；这里同步把旧列清零，
+    兼容任何仍读旧字段的代码。
     """
-    # 系统提示过滤条件（排除之）——与 preview_map / owner_unread_counts 共用
-    not_sys = NOT_SYS_SQL
-    caught = _read_caught_up(conn)   # 服务端已读已追平本地的会话，未读是陈旧快照，挡掉
+    gid = str(gid)
+    top = conn.execute(
+        "SELECT MAX(CAST(msg_key AS INTEGER)) FROM messages WHERE group_id=?",
+        (gid,)).fetchone()[0]
+    top = _mid_int(top)
+    conn.execute(
+        "UPDATE groups SET read_mid=?, unread=0 WHERE group_id=? "
+        "AND (read_mid IS NULL OR read_mid='' OR CAST(read_mid AS INTEGER) < ?)",
+        (str(top), gid, top))
+    if commit:
+        conn.commit()
+
+
+def unread_counts(conn, self_uid=None):
+    """各群未读数：本地已读游标之后、非系统提示、非自己发的消息条数。
+
+    mid 是数值递增的（CAST(msg_key AS INTEGER)），因此不再需要 groups.unread
+    计数器或「最近 u 条」窗口——contacts 的缓存未读数、系统提示、旧消息都
+    不会影响结果；读取消息或收到推送后推进 read_mid 即完成已读。
+    """
+    me = str(self_uid or "")
     out = {}
     for r in conn.execute(
-            "SELECT group_id, COALESCE(unread,0) AS u FROM groups").fetchall():
-        gid, u = r["group_id"], r["u"]
-        if not u or u <= 0:
-            out[gid] = 0
-            continue
-        if str(gid) in caught:
+            "SELECT group_id, read_mid FROM groups").fetchall():
+        gid, rm_raw = r["group_id"], r["read_mid"]
+        if rm_raw is None or rm_raw == "":
             out[gid] = 0
             continue
         out[gid] = conn.execute(
-            "SELECT COUNT(*) FROM (SELECT recall, type, sender_id FROM messages "
-            "WHERE group_id=? ORDER BY CAST(msg_key AS INTEGER) DESC LIMIT ?) "
-            "WHERE " + not_sys, (gid, u)).fetchone()[0]
+            "SELECT COUNT(*) FROM messages WHERE group_id=? "
+            "AND CAST(msg_key AS INTEGER) > ? AND " + NOT_SYS_SQL +
+            " AND COALESCE(sender_id,'') <> ?", (gid, _mid_int(rm_raw), me)).fetchone()[0]
     return out
 
 
-def owner_unread_counts(conn):
-    """各群「未读消息里群主发的条数」。
+def owner_unread_counts(conn, self_uid=None):
+    """各群未读消息里群主真实发言的条数（红气泡）。
 
-    不维护独立计数器（未读有两条来源：contacts 快照 + 实时推送，分开记必然
-    对不齐），改为展示时从库里现算：该群最近 unread 条消息中 sender_id 等于
-    群主 uid 的条数。同步拉取和实时推送的消息都先入库，所以两条路径都覆盖。
-
-    **系统提示不算群主发言**：入群通知（「xxx 加入了群」「群主同意 xxx 加入群」）
-    在库里 sender_id 就是群主，type=322。不排掉的话，群里一来新人红气泡就 +1，
-    可群主其实一个字没说。这里和 unread_counts 用同一套系统提示过滤（前端
-    msgMeta.special 同源）：recall=1 / type∈{100,322,344} / 官方机器人 uid，
-    避免新微博播报等也被误算进红气泡。
+    与 unread_counts 共用 read_mid 游标和 NOT_SYS_SQL，因此入群通知等
+    sender_id=群主但 type=322 的系统提示不会被误算；若群主就是自己，也不提醒。
     """
-    not_sys = NOT_SYS_SQL
-    caught = _read_caught_up(conn)   # 与 unread_counts 同口径：已读追平的会话红气泡也挡掉
+    me = str(self_uid or "")
     out = {}
     for r in conn.execute(
-            "SELECT group_id, owner, COALESCE(unread,0) AS u FROM groups").fetchall():
-        gid, owner, u = r["group_id"], r["owner"], r["u"]
-        if not owner or u <= 0:
-            out[gid] = 0
-            continue
-        if str(gid) in caught:
+            "SELECT group_id, owner, read_mid FROM groups").fetchall():
+        gid, owner, rm_raw = r["group_id"], r["owner"], r["read_mid"]
+        owner = str(owner or "")
+        if not owner or rm_raw is None or rm_raw == "" or (me and owner == me):
             out[gid] = 0
             continue
         out[gid] = conn.execute(
-            "SELECT COUNT(*) FROM (SELECT sender_id, type, recall FROM messages "
-            "WHERE group_id=? ORDER BY CAST(msg_key AS INTEGER) DESC LIMIT ?) "
-            "WHERE sender_id=? AND " + not_sys,
-            (gid, u, str(owner))).fetchone()[0]
+            "SELECT COUNT(*) FROM messages WHERE group_id=? "
+            "AND CAST(msg_key AS INTEGER) > ? "
+            "AND sender_id=? AND " + NOT_SYS_SQL,
+            (gid, _mid_int(rm_raw), owner)).fetchone()[0]
     return out
 
 
@@ -1124,3 +1189,26 @@ def list_missing_fids(conn, group_id=None, limit=200):
     sql += " ORDER BY CAST(msg_key AS INTEGER) DESC LIMIT ?"
     params.append(limit)
     return conn.execute(sql, params).fetchall()
+
+
+def daily_message_counts(conn, group_id=None, date_from=None, date_to=None):
+    """按天统计非系统消息条数，供日期选择日历做热度着色。
+
+    与未读计数、AI 检索共用 NOT_SYS_SQL，排除撤回/入群/新微博/官方机器人等系统提示。
+    time_str 形如 'YYYY-MM-DD HH:MM'，取前 10 位作为日期键；日期范围用字符串比较，
+    与 query_messages 的 date_from / date_to 口径完全一致。
+    """
+    sql = ("SELECT substr(m.time_str, 1, 10) AS day, COUNT(*) AS cnt "
+           "FROM messages m WHERE " + NOT_SYS_SQL)
+    params = []
+    if group_id:
+        sql += " AND m.group_id = ?"
+        params.append(group_id)
+    if date_from:
+        sql += " AND m.time_str >= ?"
+        params.append(date_from)
+    if date_to:
+        sql += " AND m.time_str <= ?"
+        params.append(date_to + "~")
+    sql += " GROUP BY day"
+    return {r["day"]: r["cnt"] for r in conn.execute(sql, params).fetchall()}
