@@ -1127,9 +1127,15 @@ def revoked_mids(conn, group_id):
 
 
 def list_senders(conn, group_id):
-    """按人筛选用：uid + 显示名 + 发言数，按发言数倒序。"""
+    """按人筛选 / @ 补全共用：uid + 显示名 + 微博昵称/备注/拼音 + 发言数，按发言数倒序。
+
+    @ 提及按网页版规则插入微博昵称 screen_name，所以额外带出原始昵称与备注，
+    避免显示名是群昵称/备注时 @ 到错的名字。
+    """
     return conn.execute(
-        f"SELECT m.sender_id AS uid, {display_name_sql(conn)} AS name, COUNT(*) AS cnt "
+        f"SELECT m.sender_id AS uid, {display_name_sql(conn)} AS name, "
+        "MAX(u.screen_name) AS screen_name, MAX(u.remark) AS remark, "
+        "MAX(u.remark_py) AS remark_py, COUNT(*) AS cnt "
         f"{MSG_FROM} WHERE m.group_id = ? AND m.sender_id IS NOT NULL AND m.sender_id <> '' "
         f"GROUP BY m.sender_id ORDER BY cnt DESC",
         (group_id,),

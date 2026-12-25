@@ -53,12 +53,16 @@ DEFAULT_CONFIG = {
     "model": PROVIDERS["deepseek"]["model"],
     "temperature": 0.3,
     "max_tokens": 1200,
-    "max_messages_per_ask": 200,
+    "max_messages_per_ask": 500,
     "max_context_chars": 24000,
-    "max_steps": 6,
+    "max_steps": 10,
     "max_calls_per_min": 10,
+    "thinking_level": "off",
     "privacy_accepted": False,
 }
+
+# 思考强度 -> 最大思维链 token 数（仅硅基流动等支持 enable_thinking 的模型生效）
+THINKING_LEVELS = {"off": 0, "low": 512, "medium": 1024, "high": 2048}
 
 MESSAGES = {
     "AUTH_FAILED": "API Key 无效或没有权限，请到设置里检查密钥",
@@ -100,6 +104,9 @@ def normalize_config(raw):
             cfg[key] = max(lo, min(hi, float(cfg[key]) if key == "temperature" else int(cfg[key])))
         except (TypeError, ValueError):
             cfg[key] = DEFAULT_CONFIG[key]
+    cfg["thinking_level"] = str(cfg["thinking_level"] or "off").strip().lower()
+    if cfg["thinking_level"] not in THINKING_LEVELS:
+        cfg["thinking_level"] = "off"
     cfg["privacy_accepted"] = bool(cfg["privacy_accepted"])
     return cfg
 
@@ -132,14 +139,24 @@ def _error_from_response(resp):
 
 
 # 硅基流动上这些模型默认开启「思考模式」，会先输出大段 reasoning_content，
-# 导致首轮规划从几秒拖到几十秒、还容易触发 60s 超时并吃光 max_tokens。
+# 容易拖慢首轮规划、触发超时；可按 thinking_level 控制强度或关闭。
 _THINKING_MODEL_HINTS = ("qwen3", "glm-z1", "deepseek-r1")
 
 
-def _disable_thinking(cfg):
-    """仅对硅基流动的思考模型关闭 thinking，避免误伤其他服务商。"""
+def _is_thinking_model(cfg):
+    """仅对硅基流动的思考模型发送思考参数，避免误伤其他服务商。"""
     return ("siliconflow.cn" in cfg["base_url"]
             and any(h in cfg["model"].lower() for h in _THINKING_MODEL_HINTS))
+
+
+def _thinking_params(cfg):
+    """按配置生成思考参数；关闭时返回 enable_thinking=False，开启时带 thinking_budget。"""
+    if not _is_thinking_model(cfg):
+        return {}
+    budget = THINKING_LEVELS.get(str(cfg.get("thinking_level") or "off"), 0)
+    if budget <= 0:
+        return {"enable_thinking": False}
+    return {"enable_thinking": True, "thinking_budget": budget}
 
 
 def _request(cfg, payload, stream=False, timeout=60):
@@ -194,8 +211,10 @@ def chat_once(cfg, messages, tools=None, timeout=60, usage_out=None):
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
-    if _disable_thinking(cfg):
-        payload["enable_thinking"] = False
+    think = _thinking_params(cfg)
+    payload.update(think)
+    if think.get("enable_thinking"):
+        timeout = max(timeout, 120)
     resp = _request(cfg, payload, stream=False, timeout=timeout)
     if resp.status_code >= 400:
         raise _error_from_response(resp)
@@ -219,8 +238,10 @@ def chat_stream(cfg, messages, cancel=None, timeout=60):
         "stream": True,
         "stream_options": {"include_usage": True},
     }
-    if _disable_thinking(cfg):
-        payload["enable_thinking"] = False
+    think = _thinking_params(cfg)
+    payload.update(think)
+    if think.get("enable_thinking"):
+        timeout = max(timeout, 120)
     resp = _request(cfg, payload, stream=True, timeout=timeout)
     # 硅基流动的 text/event-stream 不带 charset，requests 默认按 ISO-8859-1
     # 解码，会把 UTF-8 中文变成「å¤§å®¶」这类乱码；这里强制按 UTF-8 读。
@@ -261,6 +282,10 @@ def chat_stream(cfg, messages, cancel=None, timeout=60):
             if not choices:
                 continue
             delta = choices[0].get("delta") or {}
+            reason = (delta.get("reasoning_content") or delta.get("reasoning")
+                      or delta.get("thinking"))
+            if reason:
+                yield {"type": "reasoning", "text": reason}
             text = delta.get("content")
             if text:
                 yield {"type": "delta", "text": text}

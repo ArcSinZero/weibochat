@@ -84,6 +84,13 @@
              border: 1px solid var(--border); background: var(--bg); color: var(--muted); }
   .ai-date:hover { color: var(--accent); }
   .ai-date svg { flex-shrink: 0; }
+  .ai-quick { flex-shrink: 0; display: flex; align-items: center; justify-content: flex-start; gap: 6px;
+              padding: 0 12px 8px; cursor: pointer; user-select: none; }
+  .ai-quick-label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .ai-quick:hover .ai-quick-label { color: var(--accent); }
+  .ai-quick .ai-date { font-size: 12px; padding: 5px 10px; border-radius: 8px;
+                       color: var(--text); background: var(--bg); border-color: var(--border); }
+  .ai-quick:hover .ai-date { color: var(--accent); border-color: var(--accent); }
   .ai-hbtn { font-size: 11.5px; padding: 3px 7px; border-radius: 6px; cursor: pointer;
              border: 1px solid var(--border); background: var(--bg); color: var(--muted);
              white-space: nowrap; }
@@ -91,11 +98,27 @@
   .ai-hbtn.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
   .ai-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
              display: flex; flex-direction: column; gap: 10px; }
+  /* 禁止子项被 flex 压缩：思考框有 overflow:hidden，默认 min-height:0 会被压成 2px 点不到 */
+  .ai-body > * { flex-shrink: 0; }
   .ai-msg { font-size: 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
   .ai-msg.user { align-self: flex-end; max-width: 90%; padding: 7px 10px; border-radius: 8px;
                  background: var(--mine); }
   .ai-msg.bot { align-self: stretch; }
   .ai-status { font-size: 11.5px; color: var(--muted); }
+  .ai-thinking { align-self: stretch; flex-shrink: 0; font-size: 11.5px; color: var(--muted);
+                 border: 1px solid var(--border); border-radius: 8px;
+                 background: var(--soft-bg); overflow: hidden; }
+  .ai-thinking-head { display: flex; align-items: center; gap: 6px; padding: 5px 9px;
+                      cursor: pointer; user-select: none; }
+  .ai-thinking-head:hover { color: var(--accent); }
+  .ai-thinking-arrow { display: inline-flex; align-items: center; color: var(--muted); }
+  .ai-thinking-arrow svg { display: block; transition: transform .15s; }
+  .ai-thinking.open .ai-thinking-arrow svg { transform: rotate(90deg); }
+  .ai-thinking-body { display: none; padding: 0 9px 7px; max-height: 220px;
+                      overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+                      line-height: 1.6; }
+  .ai-thinking.open .ai-thinking-body { display: block; }
+  .ai-thinking-reason { color: var(--text); opacity: .82; margin-top: 4px; }
   .ai-usage { font-size: 11px; color: var(--muted); align-self: flex-start; }
   .ai-error { font-size: 12px; color: var(--accent); background: var(--accent-soft);
               padding: 7px 10px; border-radius: 8px; }
@@ -103,14 +126,34 @@
              border-radius: 4px; background: var(--accent-soft); color: var(--accent);
              border: 1px solid var(--border); cursor: pointer; }
   .ai-cite:hover { text-decoration: underline; }
+  /* 群聊日报卡片：所有圆点都压在左侧竖线上；话题大圆点与话题标题对中，发言小圆点与时间对中 */
+  .ai-report { margin: 6px 0 4px 4px; padding-left: 12px;
+               border-left: 3px solid var(--quote-bar-3); }
+  .ai-report-topic { position: relative; font-size: 12px; line-height: 20px; font-weight: 600;
+                     color: var(--accent); margin: 7px 0 6px; }
+  .ai-report-topic::before { content: ''; box-sizing: border-box; position: absolute;
+                             left: -20px; top: 10px; transform: translateY(-50%);
+                             width: 13px; height: 13px; border-radius: 50%;
+                             background: var(--report-dot, var(--accent));
+                             border: 2px solid var(--panel); }
+  .ai-report-card { position: relative; margin: 0 0 6px; padding: 5px 8px;
+                    border: 1px solid var(--border); border-radius: 6px;
+                    background: var(--quote-bg); font-size: 12px; line-height: 20px; }
+  .ai-report-card::before { content: ''; box-sizing: border-box; position: absolute;
+                            left: -18px; top: 15px; transform: translateY(-50%);
+                            width: 7px; height: 7px; border-radius: 50%;
+                            background: var(--link-strong); border: 1px solid var(--panel); }
+  .ai-report-time { font-size: 11px; font-variant-numeric: tabular-nums;
+                    color: var(--quote-dim); margin-right: 6px; }
+  .ai-report-sender { font-weight: 600; color: var(--link-strong); margin-right: 4px; }
+  .ai-report-text { color: var(--text);
+                    white-space: pre-wrap; word-break: break-word; }
+  /* <日报> 里混入的非卡片文字（非群聊发言）：不给卡片底，按普通文字输出 */
+  .ai-report-plain { margin: 4px 0 6px; font-size: 12px; line-height: 20px;
+                     color: var(--text); white-space: pre-wrap; word-break: break-word; }
   .ai-privacy { font-size: 12px; color: var(--muted); line-height: 1.8; padding: 10px;
                 background: var(--soft-bg); border-radius: 8px; }
   .ai-privacy button { margin-top: 8px; }
-  .ai-quick { flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 8px; }
-  .ai-quick button { font-size: 11.5px; padding: 3px 8px; border-radius: 6px;
-                     border: 1px solid var(--border); background: var(--bg);
-                     color: var(--muted); cursor: pointer; }
-  .ai-quick button:hover { color: var(--accent); }
   /* 发送栏与中间聊天区 .composer 同为 45px（1px 线 + 7px×2 内边距 + 30px 控件） */
   .ai-foot { flex-shrink: 0; border-top: 1px solid var(--border); padding: 7px 12px; }
   .ai-input-row { display: flex; gap: 6px; align-items: flex-end; }
@@ -164,6 +207,10 @@
   .group-item { position: relative; padding: 9px 21px; cursor: pointer;
                 margin: 0; outline: none; }
   .group-item:hover { background: var(--bg); }
+  /* 会话之间的细分隔线：左右各缩进、不顶到侧栏边缘，最后一项不画，避免列表底部多一条线 */
+  #groups .group-item:not(:last-child)::after { content: ''; position: absolute;
+    left: 14px; right: 14px; bottom: 0; height: 1px; background: var(--border);
+    pointer-events: none; }
   /* 选中：浅灰满宽矩形（无圆角）+ 最左侧蓝色竖条 */
   .group-item.active { background: var(--active-bg); border-radius: 0;
                        box-shadow: inset 3px 0 0 #2f7bed; }
@@ -397,6 +444,16 @@
                        outline: none; }
   .composer textarea:focus { border-color: var(--accent); }
   .composer textarea:disabled { background: var(--disabled-bg); color: var(--muted); cursor: default; }
+  /* @ 补全下拉：150px 窄浮层，水平对齐到 @ 字符处，样式与昵称搜索补全一致 */
+  .mention-wrap { position: relative; flex: 1; min-width: 0; display: flex; }
+  .mention-wrap textarea { flex: 1; min-width: 0; }
+  .mention-list { position: absolute; z-index: 410; bottom: calc(100% + 6px); left: 0;
+                  width: 150px; max-height: 240px; overflow-y: auto;
+                  background: var(--panel); border: 1px solid var(--border);
+                  border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+  .mention-item { padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  .mention-item .m-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mention-item:hover, .mention-item.hl { background: var(--bg); color: var(--accent); }
   /* 折叠/搜索等图标按钮：与工具栏按钮同高（28px）、同圆角（8px）的空心按钮 */
   .composer .side-btn { width: 28px; height: 28px; padding: 0; box-sizing: border-box;
              border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
@@ -817,19 +874,19 @@
                  box-shadow: 0 12px 40px rgba(28, 34, 41, .22); }
   .update-card h2 { font-size: 16px; margin: 0 0 14px; }
   .upd-ver-big { font-size: 19px; font-weight: 600; color: var(--text); margin-bottom: 10px; }
+  /* 有新版本时：当前版本 → 新版本 同一行展示 */
+  .upd-ver-big.upd-ver-row { display: flex; align-items: center; gap: 10px; }
+  .upd-ver-row .upd-cur { color: var(--muted); }
+  .upd-ver-row .upd-arrow { color: var(--accent); font-size: 17px; }
+  .upd-ver-row .upd-new { color: var(--accent); }
   .upd-changelog { margin: 0 0 14px; padding: 0; max-height: 220px; overflow-y: auto;
                    font-size: 12.5px; line-height: 1.9; white-space: pre-wrap; word-break: break-word;
                    color: var(--text); }
   .upd-changelog:empty { display: none; }
-  .update-ver { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
-  .update-ver b { color: var(--text); font-size: 15px; }
-  .update-arrow { color: var(--accent); font-size: 16px; }
-  .update-notes { margin: 14px 0 4px; padding: 10px 12px; max-height: 220px; overflow-y: auto;
-                  border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
-                  font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
-  .update-notes:empty { display: none; }
+  .upd-cl-title { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
   .update-bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 14px; }
   .update-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #updateBtn.is-update { background: var(--accent); }
   /* 更新红点：浮在版本号右上角、与最右数字相切但不盖住笔画；不占文档流 */
   .update-dot { position: absolute; top: -4px; right: -13px; width: 13px; height: 13px;
                 border-radius: 50%; background: #e0453a; border: 2px solid var(--panel); }
@@ -1077,18 +1134,19 @@
 
   /* 日历热力条数分档色：跟随聊天配色方案（浅/深各一套）；默认雾蓝不挂 data-palette，
      因此用 :not([data-palette]) 命中，避免回退到橙色 --accent */
-  :root:not([data-palette])                          { --cal-heat: #2f6f8f; }
-  :root[data-theme="dark"]:not([data-palette])       { --cal-heat: #6fb3d8; }
-  :root[data-palette="green"]                  { --cal-heat: #2f7a52; }
-  :root[data-theme="dark"][data-palette="green"]{ --cal-heat: #6fb894; }
-  :root[data-palette="amber"]                  { --cal-heat: #a85e32; }
-  :root[data-theme="dark"][data-palette="amber"]{ --cal-heat: #d99a6c; }
-  :root[data-palette="purple"]                 { --cal-heat: #6b5896; }
-  :root[data-theme="dark"][data-palette="purple"]{ --cal-heat: #a896d4; }
-  :root[data-palette="teal"]                   { --cal-heat: #2b746e; }
-  :root[data-theme="dark"][data-palette="teal"]{ --cal-heat: #6bbdb5; }
-  :root[data-palette="gray"]                   { --cal-heat: #4a5561; }
-  :root[data-theme="dark"][data-palette="gray"]{ --cal-heat: #9aa9b8; }
+  /* --report-dot：群聊日报话题大圆点色，同样跟随配色方案（与日历热力主色同源） */
+  :root:not([data-palette])                    { --cal-heat: #2f6f8f; --report-dot: #2f6f8f; }
+  :root[data-theme="dark"]:not([data-palette]) { --cal-heat: #6fb3d8; --report-dot: #6fb3d8; }
+  :root[data-palette="green"]                  { --cal-heat: #2f7a52; --report-dot: #2f7a52; }
+  :root[data-theme="dark"][data-palette="green"]{ --cal-heat: #6fb894; --report-dot: #6fb894; }
+  :root[data-palette="amber"]                  { --cal-heat: #a85e32; --report-dot: #a85e32; }
+  :root[data-theme="dark"][data-palette="amber"]{ --cal-heat: #d99a6c; --report-dot: #d99a6c; }
+  :root[data-palette="purple"]                 { --cal-heat: #6b5896; --report-dot: #6b5896; }
+  :root[data-theme="dark"][data-palette="purple"]{ --cal-heat: #a896d4; --report-dot: #a896d4; }
+  :root[data-palette="teal"]                   { --cal-heat: #2b746e; --report-dot: #2b746e; }
+  :root[data-theme="dark"][data-palette="teal"]{ --cal-heat: #6bbdb5; --report-dot: #6bbdb5; }
+  :root[data-palette="gray"]                   { --cal-heat: #4a5561; --report-dot: #4a5561; }
+  :root[data-theme="dark"][data-palette="gray"]{ --cal-heat: #9aa9b8; --report-dot: #9aa9b8; }
 </style>
 <script>
 /* 主题要在首帧前定下来，否则暗色启动会闪一下白 */
@@ -1221,7 +1279,10 @@ try {
           <div class="emo-grid" id="emoGrid"></div>
         </div>
       </div>
-      <textarea id="input" rows="1" disabled placeholder="选择左侧会话后可以发送"></textarea>
+      <div class="mention-wrap">
+        <textarea id="input" rows="1" disabled placeholder="选择左侧会话后可以发送"></textarea>
+        <div id="mentionList" class="mention-list" style="display:none"></div>
+      </div>
       <span id="rtPill" class="rt-pill">连接中</span>
     </div>
     <div id="dateCal" class="date-cal" style="display:none" onclick="event.stopPropagation()"></div>
@@ -1229,16 +1290,6 @@ try {
   <aside id="aiPanel" class="ai-panel">
     <div class="ai-head">
       <span class="ai-title">聊天助手</span>
-      <button class="ai-date" id="aiDateBtn" onclick="openAiCal(event)" title="选择分析日期（热力图日历）">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="5" width="18" height="16" rx="2"/>
-          <line x1="16" y1="3" x2="16" y2="7"/>
-          <line x1="8" y1="3" x2="8" y2="7"/>
-          <line x1="3" y1="10" x2="21" y2="10"/>
-        </svg>
-        <span id="aiDateText"></span>
-      </button>
       <span class="ai-spacer"></span>
       <button class="ai-hbtn on" id="aiScopeGroup" onclick="setAiScope('group')">当前群</button>
       <button class="ai-hbtn" id="aiScopeAll" onclick="setAiScope('all')">全部群</button>
@@ -1252,11 +1303,19 @@ try {
       </div>
       <div class="ai-status" id="aiIntro">先填好 API Key，再问关于聊天记录的问题。回答中的 [编号] 可点击跳回原消息。</div>
     </div>
-    <div class="ai-quick">
-      <button onclick="askAi('总结这个群最近 100 条消息')">总结最近 100 条</button>
-      <button onclick="askAi('我最近错过了哪些重要讨论？')">我错过了什么</button>
-      <button onclick="askAi('最近有没有 @我 的消息？')">@我 的消息</button>
-      <button onclick="askAi('群主最近说了什么？')">群主说了什么</button>
+    <div class="ai-quick" id="aiDateBtn" onclick="openAiCal(event)" title="点选日历日期，生成该日群聊日报">
+      <span class="ai-quick-label">生成</span>
+      <span class="ai-date">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="5" width="18" height="16" rx="2"/>
+          <line x1="16" y1="3" x2="16" y2="7"/>
+          <line x1="8" y1="3" x2="8" y2="7"/>
+          <line x1="3" y1="10" x2="21" y2="10"/>
+        </svg>
+        <span id="aiDateText"></span>
+      </span>
+      <span class="ai-quick-label">群聊日报</span>
     </div>
     <div class="ai-foot">
       <div class="ai-input-row">
@@ -1352,6 +1411,16 @@ try {
       <span style="font-size:11.5px;color:var(--muted)">需支持工具调用（tools）</span>
     </div>
     <div class="ai-set-row">
+      <label for="aiThinking">思考强度</label>
+      <select id="aiThinking" title="仅硅基流动 Qwen3 / GLM-Z1 / DeepSeek-R1 等思考模型有效">
+        <option value="off">关闭（最快）</option>
+        <option value="low">轻 · 512 tokens</option>
+        <option value="medium">中 · 1024 tokens</option>
+        <option value="high">深 · 2048 tokens</option>
+      </select>
+      <span style="font-size:11.5px;color:var(--muted)">仅硅基流动思考模型有效；开启更准但更慢</span>
+    </div>
+    <div class="ai-set-row">
       <label>安全上限</label>
       <span style="font-size:12px;color:var(--muted)">单次最多</span>
       <input type="text" id="aiMaxMessages" style="width:54px" title="单次最多读取多少条消息">
@@ -1419,20 +1488,18 @@ try {
     <div class="set-hint" id="uiRev">微博聊天</div>
     <div class="set-payrow">
       <button id="payBtn" onclick="showPay()" title="赞助作者点token">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M6 5l6 7 6-7"/>
-          <path d="M12 12v9"/>
-          <path d="M7.5 14h9"/>
-          <path d="M7.5 17.5h9"/>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <!-- 简笔郁金香：圆底三瓣花冠 + 花茎 + 底部左右对称的大叶片 -->
+          <path d="M5.8 3.6C5.8 9.6 9.6 12.4 12 12.4S18.2 9.6 18.2 3.6"/>
+          <path d="M5.8 3.6l3.1 1.6L12 1.6l3.1 3.6 3.1-1.6"/>
+          <path d="M12 12.4V21.6"/>
+          <path d="M12 21.6C8.7 21.4 5.7 19.6 4.8 16.2c3.6.2 6.7 2.1 7.2 5.4z"/>
+          <path d="M12 21.6c3.3-.2 6.3-2 7.2-5.4-3.6-.2-6.7 1.7-7.2 5.4z"/>
         </svg></button><span>这个软件不错，赞助作者点token</span></div>
-    <button id="updateBtn" onclick="checkUpdate()">检查更新</button>
-    <div id="updNotes" class="update-notes"></div>
+    <button id="updateBtn" onclick="onUpdateClick()">检查更新</button>
     <div id="updBar" class="update-bar" style="display:none"><i id="updBarIn"></i></div>
     <div id="updMsg" class="set-hint" style="margin-top:10px"></div>
-    <div class="close-actions" style="margin-top:16px">
-      <button id="updGo" class="primary" style="display:none" onclick="startUpdate()">立即更新</button>
-    </div>
   </div>
 </div>
 
@@ -1855,7 +1922,7 @@ function toggleSearchbar() {
 /* 消息上右键 → 引用 / 撤回菜单。
    撤回不再按「3 分钟」在本地掐：群主/管理员本来就能超时撤回，客户端不掌握这些身份，
    一律放行，由服务端判定；真的超时了服务端会回错误，界面弹气泡提示。 */
-function showMsgMenu(row, x, y) {
+function showMsgMenu(row, x, y, onName) {
   hideGroupMenu();
   const mid = row.dataset.mid;
   const mine = row.classList.contains('mine');
@@ -1864,6 +1931,8 @@ function showMsgMenu(row, x, y) {
   const hasAttachment = !!row.querySelector('.chat-img, .chat-sticker, .video-box, .file-card');
   const copyable = hasAttachment ? '' : plainText((QUOTE_MAP.get(String(mid)) || {}).content);
   let items = '';
+  // 右键点用户名：给一条「搜索此用户发言」，等价于在搜索栏按昵称选中该人后搜索
+  if (onName) items += '<div class="ctx-item" data-act="search-sender">搜索此用户发言</div>';
   // 搜索结果里右键：给一条「查看前后文」，清掉搜索条件、把这附近的原样上下文载回来
   if (hasFilter()) items += '<div class="ctx-item" data-act="context">查看前后文</div>';
   if (copyable) items += '<div class="ctx-item" data-act="copy">复制</div>';
@@ -1896,7 +1965,24 @@ function showMsgMenu(row, x, y) {
     else if (it.dataset.act === 'recall') recallMsg(mid, row);
     else if (it.dataset.act === 'context') viewContext(mid);
     else if (it.dataset.act === 'open-folder') openFolder(mid);
+    else if (it.dataset.act === 'search-sender') searchSenderFromRow(row);
   });
+}
+
+/* 用户名右键「搜索此用户发言」：把搜索栏的昵称与 uid 设成这条消息的作者并立刻搜索，
+   效果与在「按昵称…」下拉里选中该人再点「搜索」完全一致（关键词/日期条件照常叠加）。
+   搜索栏若收着就先展开，让当前筛选条件可见、可一键清空。 */
+function searchSenderFromRow(row) {
+  const uid = String(row.dataset.uid || '');
+  const hit = sendersCache.find(s => String(s.uid) === uid);
+  const nameEl = row.querySelector('.name');
+  const name = hit ? hit.name : (nameEl ? nameEl.textContent.trim() : '');
+  if (!uid && !name) return;
+  const tb = document.querySelector('.toolbar');
+  if (tb && tb.classList.contains('collapsed')) toggleSearchbar();
+  $('sender').value = name;
+  senderUid = uid || (hit ? String(hit.uid) : '');
+  searchNow();
 }
 
 /* 复制正文到系统剪贴板。
@@ -2065,7 +2151,7 @@ document.addEventListener('contextmenu', e => {
   if (!row || row.classList.contains('recalled')) return;
   if (!row.dataset.mid) return;
   e.preventDefault();
-  showMsgMenu(row, e.clientX, e.clientY);
+  showMsgMenu(row, e.clientX, e.clientY, !!e.target.closest('#msgs .msg-row .name'));
 });
 document.addEventListener('click', hideGroupMenu);
 document.addEventListener('click', hidePalette);
@@ -2154,6 +2240,7 @@ async function sendMessage() {
     if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
     box.value = '';
     box.style.height = 'auto';
+    closeMentionList();
     cancelReply();
     box.focus();
     // 自己刚发的这条立刻反映到左栏预览（别等推送帧，SSE 抖一下就会晚一拍）
@@ -2166,7 +2253,141 @@ async function sendMessage() {
   }
 }
 
+/* —— 输入框 @ 用户补全 ——
+   已核对微博网页版前端：群文字消息发出去的只是纯文本 "@昵称 "，
+   普通 @ 用户不带 uid 列表或额外 annotations（只有 @全体成员 另带 at_all=1）；
+   网页版补全插入的是微博昵称 screen_name，所以下拉显示本软件的显示名，
+   选中时补 @screen_name（没有原始昵称时回退显示名）。名单与昵称搜索框同源。 */
+let mentionList = [];
+let mentionHL = 0;
+let mentionStart = -1;
+let mentionEnd = -1;
+let composing = false;
+
+/* 取光标前的 @ 片段：@ 前不能紧挨字母数字（防邮箱/网址），@ 后不能含空白，
+   且光标必须在 @ 之后同一段内。返回 {start, end, q} 或 null。 */
+function mentionContext() {
+  const t = $('input');
+  const pos = t.selectionStart ?? t.value.length;
+  if (pos !== t.selectionEnd) return null;
+  const before = t.value.slice(0, pos);
+  const at = before.lastIndexOf('@');
+  if (at < 0) return null;
+  const prev = at > 0 ? before[at - 1] : '';
+  if (/[a-z0-9]/i.test(prev)) return null;
+  const q = before.slice(at + 1);
+  if (/\s/.test(q) || q.includes('@') || q.length > 20) return null;
+  return { start: at, end: pos, q };
+}
+
+function mentionMatches(q) {
+  const s = q.toLowerCase();
+  return sendersCache
+    .filter(x => String(x.uid) !== String(selfUid || '')
+      && ([x.name, x.screen_name, x.remark].some(v => (v || '').toLowerCase().includes(s))
+          || (x.remark_py || '').toLowerCase().includes(s)))
+    .slice(0, 20)
+    .map(x => ({ name: x.name, insert: x.screen_name || x.name, cnt: x.cnt }));
+}
+
+function closeMentionList() {
+  const list = $('mentionList');
+  if (list) { list.style.display = 'none'; list.innerHTML = ''; }
+  mentionList = [];
+  mentionHL = 0;
+  mentionStart = -1;
+  mentionEnd = -1;
+}
+
+/* 把窄下拉对齐到 @ 字符所在列：用隐藏镜像 span 量出 @ 之前同一行的文字宽度；
+   多行输入时同时把下拉贴到 @ 所在行的上方。 */
+function positionMentionList(start) {
+  const t = $('input');
+  const wrap = t.parentElement;
+  const list = $('mentionList');
+  const cs = getComputedStyle(t);
+  const lines = t.value.slice(0, start).split('\n');
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;pointer-events:none;';
+  probe.style.fontFamily = cs.fontFamily;
+  probe.style.fontSize = cs.fontSize;
+  probe.style.fontWeight = cs.fontWeight;
+  probe.style.fontStyle = cs.fontStyle;
+  probe.style.letterSpacing = cs.letterSpacing;
+  probe.textContent = lines[lines.length - 1];
+  wrap.appendChild(probe);
+  const textW = probe.getBoundingClientRect().width;
+  probe.remove();
+  const padL = parseFloat(cs.paddingLeft) || 0;
+  const borderL = parseFloat(cs.borderLeftWidth) || 0;
+  const listW = 150;
+  const left = Math.max(0, Math.min(padL + borderL + textW, wrap.clientWidth - listW));
+  list.style.left = left + 'px';
+  const lh = parseFloat(cs.lineHeight) || 20;
+  const padT = parseFloat(cs.paddingTop) || 0;
+  const borderT = parseFloat(cs.borderTopWidth) || 0;
+  const lineTop = padT + borderT + (lines.length - 1) * lh - t.scrollTop;
+  list.style.bottom = Math.max(6, wrap.clientHeight - lineTop + 6) + 'px';
+}
+
+function updateMention() {
+  if (composing || $('input').disabled) { closeMentionList(); return; }
+  const ctx = mentionContext();
+  if (!ctx) { closeMentionList(); return; }
+  const items = mentionMatches(ctx.q);
+  if (!items.length) { closeMentionList(); return; }
+  mentionList = items;
+  mentionStart = ctx.start;
+  mentionEnd = ctx.end;
+  mentionHL = 0;
+  const list = $('mentionList');
+  list.innerHTML = items.map((s, i) =>
+    `<div class="mention-item${i === 0 ? ' hl' : ''}" data-insert="${esc(s.insert)}">`
+    + `<span class="m-name">${esc(s.name)}</span></div>`).join('');
+  list.style.display = 'block';
+  positionMentionList(ctx.start);
+}
+
+/* 选中一项：只替换 @ 起的这段，补一个尾随空格并把光标放到空格后 */
+function pickMention(name) {
+  const t = $('input');
+  if (mentionStart < 0 || t.disabled) return;
+  const after = t.value.slice(mentionEnd);
+  const insert = '@' + name + ' ';
+  t.value = t.value.slice(0, mentionStart) + insert + after;
+  const pos = mentionStart + insert.length;
+  closeMentionList();
+  t.focus();
+  t.setSelectionRange(pos, pos);
+  t.dispatchEvent(new Event('input'));   // 触发自适应高度
+}
+
 $('input').addEventListener('keydown', e => {
+  const ml = $('mentionList');
+  const open = ml && ml.style.display === 'block' && mentionList.length;
+  if (open) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      mentionHL = (mentionHL + (e.key === 'ArrowDown' ? 1 : mentionList.length - 1)) % mentionList.length;
+      const items = [...ml.querySelectorAll('.mention-item')];
+      items.forEach((el, i) => el.classList.toggle('hl', i === mentionHL));
+      items[mentionHL].scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      pickMention(mentionList[mentionHL].insert);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();       // 别让全局 Esc 顺手取消引用
+      closeMentionList();
+      return;
+    }
+  }
   if (e.key !== 'Enter') return;
   if (e.ctrlKey) {
     // Ctrl+Enter 换行：textarea 默认不响应 Ctrl+Enter，手动插入
@@ -2188,6 +2409,20 @@ $('input').addEventListener('input', () => {
   t.style.height = Math.min(full, 120) + 'px';
   // 只有一行/未输入时不显示右侧上下箭头
   t.style.overflowY = full > 120 ? 'auto' : 'hidden';
+  updateMention();
+});
+$('input').addEventListener('click', updateMention);
+$('input').addEventListener('keyup', e => {
+  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) updateMention();
+});
+$('input').addEventListener('blur', () => setTimeout(closeMentionList, 150));
+$('input').addEventListener('compositionstart', () => { composing = true; closeMentionList(); });
+$('input').addEventListener('compositionend', () => { composing = false; updateMention(); });
+$('mentionList').addEventListener('mousedown', e => {
+  const el = e.target.closest('.mention-item');
+  if (!el) return;
+  e.preventDefault();                      // 防 blur 先关掉下拉
+  pickMention(el.dataset.insert);
 });
 
 /* —— 发图片 ——
@@ -4598,11 +4833,13 @@ function openCal(anchor, mode) {
   loadCalCounts();
   el.style.display = 'block';   // 先显示再量尺寸，offsetWidth 才有值
   const r = calAnchor.getBoundingClientRect();
-  el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + 'px';
   if (calMode === 'ai') {
-    // AI 栏在右侧，日历贴在按钮下方；搜索栏可能收起，不能用 .toolbar 定位
-    el.style.top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - el.offsetHeight - 8)) + 'px';
+    // AI 栏在右侧且日历按钮在底部，日历浮在按钮上方并右对齐
+    el.style.left = Math.max(8, Math.min(r.right - el.offsetWidth,
+      window.innerWidth - el.offsetWidth - 8)) + 'px';
+    el.style.top = Math.max(8, r.top - el.offsetHeight - 4) + 'px';
   } else {
+    el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + 'px';
     // 日历下沿贴住搜索行顶部，间距与昵称补全下拉一致（4px）
     const barTop = document.querySelector('.toolbar').getBoundingClientRect().top;
     el.style.top = Math.max(8, barTop - el.offsetHeight - 4) + 'px';
@@ -4684,8 +4921,9 @@ function renderCal() {
   el.querySelectorAll('.cal-d').forEach(s => s.onclick = () => {
     if (calMode === 'ai') {
       aiDate = s.dataset.d;
-      $('aiDateText').textContent = aiDate;
+      syncAiDateBtn();
       closeCal();
+      askAi('生成 ' + aiDate + ' 群聊日报');
     } else {
       $('date').value = s.dataset.d;
       closeCal();
@@ -4696,8 +4934,9 @@ function renderCal() {
     const d = b.dataset.a === 'clear' ? '' : todayKey();
     if (calMode === 'ai') {
       aiDate = d || todayKey();
-      $('aiDateText').textContent = aiDate;
+      syncAiDateBtn();
       closeCal();
+      askAi('生成 ' + aiDate + ' 群聊日报');
     } else {
       $('date').value = d;
       closeCal();
@@ -4717,8 +4956,12 @@ document.addEventListener('mousedown', e => {
   if (e.target === $('date') || (e.target.closest && e.target.closest('#aiDateBtn'))) return;
   closeCal();
 });
+function syncAiDateBtn() {
+  const el = $('aiDateText');
+  if (el) el.textContent = aiDate || todayKey();
+}
 aiDate = todayKey();
-$('aiDateText').textContent = aiDate;
+syncAiDateBtn();
 (async () => {
   await checkAuth();
   if (loggedIn) {
@@ -4898,10 +5141,13 @@ function closeChoice(action) {
 
 /* —— 检查更新（GitHub Releases） ——
    检查结果服务端缓存 30 分钟；启动时静默查一次，仅在版本号旁挂个红点提示，
-   不弹窗打扰。点侧栏版本号弹出「版本信息」窗口，再点窗口里的
-   「检查更新」按钮才强制刷新并展示详情。 */
+   不弹窗打扰。点侧栏版本号弹出「版本信息」窗口：
+   - 没有新版本：版本区显示当前版本 + 当前版本更新记录，按钮为「检查更新」；
+   - 有新版本：版本区直接显示「v当前 → v最新」+ 新版本更新说明，
+     原「检查更新」按钮原位变成「立即更新」（点它下载安装并自动重启）。 */
 let _updInfo = null;
 let _updBusy = false;
+let _curChangelog = null;
 
 function showUpdateDot(latest) {
   const v = $('sidebarVersion');
@@ -4918,71 +5164,123 @@ function showUpdateDot(latest) {
 async function silentUpdateCheck() {
   try {
     const d = await (await fetch('/api/update/check', { cache: 'no-store' })).json();
-    if (d && d.ok && d.available) showUpdateDot(d.latest);
+    if (d && d.ok) {
+      _updInfo = d;
+      if (d.available) {
+        showUpdateDot(d.latest);
+        // 静默结果晚于用户打开版本窗口时，顺手把窗口切到「新版本 + 立即更新」
+        const mask = $('updateMask');
+        if (!_updBusy && mask && mask.style.display !== 'none') updShowNewVersion(d);
+      }
+    }
   } catch (e) { /* 离线/无 Release：静默，不打扰 */ }
 }
 
 function closeUpdate() { $('updateMask').style.display = 'none'; }
 function maybeCloseUpdate(ev) { if (ev.target === $('updateMask')) closeUpdate(); }
 
+// 更新按钮四种状态：check（检查更新）/ checking（正在检查）/ update（立即更新）/ downloading / retry
+function setUpdateBtn(mode) {
+  const btn = $('updateBtn');
+  if (!btn) return;
+  const labels = { check: '检查更新', checking: '正在检查…', update: '立即更新',
+                   downloading: '下载中…', retry: '重试' };
+  btn.classList.toggle('is-update', mode !== 'check' && mode !== 'checking');
+  btn.disabled = mode === 'checking' || mode === 'downloading';
+  btn.textContent = labels[mode] || '检查更新';
+}
+
+// 有新版本时直接改写版本信息区：版本行变「v当前 → v最新」，下方换新版本更新说明
+function updShowNewVersion(d) {
+  const latest = String(d.latest || '').replace(/^v/i, '');
+  const cur = String(d.current || window.__appVer || '').replace(/^v/i, '');
+  const big = $('updVerBig');
+  big.className = 'upd-ver-big upd-ver-row';
+  big.innerHTML = `<span class="upd-cur">v${esc(cur)}</span>`
+    + `<span class="upd-arrow">→</span><span class="upd-new">v${esc(latest)}</span>`;
+  const chg = $('updChangelog');
+  chg.innerHTML = '';
+  const title = document.createElement('div');
+  title.className = 'upd-cl-title';
+  title.textContent = `新版本 v${latest} 更新内容`;
+  const body = document.createElement('div');
+  body.textContent = d.notes || '（本次发布没有填写更新说明）';
+  chg.append(title, body);
+  if (d.asset_url) {
+    setUpdateBtn('update');
+    $('updMsg').textContent = '点「立即更新」将下载安装并自动重启，聊天记录不会丢失。';
+  } else {
+    // 正式发布都会带 zip 资产；这里只是发布缺资产时的兜底
+    setUpdateBtn('check');
+    $('updMsg').textContent = '未找到可自动更新的 zip 包，请到 GitHub Releases 页面手动下载。';
+  }
+}
+
+function updShowCurrentVersion() {
+  const big = $('updVerBig');
+  big.className = 'upd-ver-big';
+  big.textContent = 'v' + (window.__appVer || '');
+  $('updChangelog').textContent = _curChangelog || '';
+  setUpdateBtn('check');
+}
+
 // 点侧栏版本号打开「版本信息」窗口：顶部显示当前版本，下面是 changelog.txt 里
-// 这一版的更新内容（后端 /api/changelog 读文件返回）。检查要用户点「检查更新」才触发。
+// 这一版的更新内容（后端 /api/changelog 读文件返回）。若启动时静默检查已发现新版本，
+// 打开即直接展示新版本信息与「立即更新」按钮。
 async function openVersion() {
-  $('updVerBig').textContent = 'v' + (window.__appVer || '');
-  $('updChangelog').textContent = '';
-  $('updNotes').textContent = '';
+  $('updateMask').style.display = 'flex';
   $('updMsg').textContent = '';
   $('updBar').style.display = 'none';
-  $('updGo').style.display = 'none';
-  const btn = $('updateBtn');
-  if (btn) { btn.disabled = false; btn.textContent = '检查更新'; }
-  $('updateMask').style.display = 'flex';
-  try {
-    const d = await (await fetch('/api/changelog', { cache: 'no-store' })).json();
-    $('updChangelog').textContent = d.notes || '（更新记录暂不可用）';
-  } catch (e) {
-    $('updChangelog').textContent = '（更新记录读取失败）';
+  const big = $('updVerBig');
+  big.className = 'upd-ver-big';
+  big.textContent = 'v' + (window.__appVer || '');
+  $('updChangelog').textContent = '';
+  setUpdateBtn('check');
+  if (_curChangelog === null) {
+    try {
+      const d = await (await fetch('/api/changelog', { cache: 'no-store' })).json();
+      _curChangelog = d.notes || '（更新记录暂不可用）';
+    } catch (e) {
+      _curChangelog = '（更新记录读取失败）';
+    }
   }
+  if (_updInfo && _updInfo.ok && _updInfo.available) updShowNewVersion(_updInfo);
+  else updShowCurrentVersion();
+}
+
+// 同一个按钮：有新版本且可自动更新时执行更新，否则执行检查
+function onUpdateClick() {
+  if (_updBusy) return;
+  if (_updInfo && _updInfo.ok && _updInfo.available && _updInfo.asset_url) startUpdate();
+  else checkUpdate();
 }
 
 async function checkUpdate() {
   if (_updBusy) return;
   _updBusy = true;
-  const btn = $('updateBtn');
-  const old = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '正在检查…'; }
-  $('updNotes').textContent = '';
+  setUpdateBtn('checking');
   $('updMsg').textContent = '';
   $('updBar').style.display = 'none';
-  $('updGo').style.display = 'none';
   $('updateMask').style.display = 'flex';
   try {
     const d = await (await fetch('/api/update/check?force=1', { cache: 'no-store' })).json();
     _updInfo = d;
-    $('updVerBig').textContent = 'v' + (d.current || window.__appVer || '');
     if (d.status === 'no_release') {
-      $('updNotes').textContent = '这个仓库还没有发布任何版本。发布 Release 后即可在此检查更新。';
-      $('updMsg').textContent = '';
+      updShowCurrentVersion();
+      $('updMsg').textContent = '这个仓库还没有发布任何版本。发布 Release 后即可在此检查更新。';
     } else if (!d.ok) {
+      setUpdateBtn('check');
       toast('检查失败：' + (d.error || '网络不可用'));
     } else if (!d.available) {
-      // 轻量气泡：弹出后自动淡出，不再在窗口里留一行静态文字
+      updShowCurrentVersion();
       toast('已是最新版本');
     } else {
-      // tag_name 自带 v 前缀，这里统一去掉再拼，避免出现 vv1.2.1
-      const latest = String(d.latest || '').replace(/^v/i, '');
-      $('updNotes').textContent = d.notes || '（本次发布没有填写更新说明）';
-      if (d.asset_url) {
-        $('updGo').style.display = '';
-        $('updMsg').textContent = '发现新版本 v' + latest + '。点「立即更新」将下载安装并自动重启，聊天记录不会丢失。';
-      } else {
-        $('updMsg').textContent = '发现新版本 v' + latest + '，但仅提供 7z 包，请到 GitHub Releases 页面手动下载。';
-      }
+      updShowNewVersion(d);
     }
   } catch (e) {
+    setUpdateBtn('check');
     toast('检查失败：' + (e.message || e));
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = old; }
     _updBusy = false;
   }
 }
@@ -4990,9 +5288,7 @@ async function checkUpdate() {
 async function startUpdate() {
   if (!_updInfo || !_updInfo.asset_url || _updBusy) return;
   _updBusy = true;
-  const go = $('updGo');
-  go.disabled = true;
-  go.textContent = '下载中…';
+  setUpdateBtn('downloading');
   $('updBar').style.display = 'block';
   $('updBarIn').style.width = '0%';
   try {
@@ -5011,7 +5307,7 @@ async function startUpdate() {
         if (s.state === 'error') {
           clearInterval(timer);
           $('updMsg').textContent = '更新失败：' + (s.error || s.msg || '未知错误');
-          go.disabled = false; go.textContent = '重试';
+          setUpdateBtn('retry');
           _updBusy = false;
         } else if (s.state === 'ready') {
           clearInterval(timer);
@@ -5023,7 +5319,7 @@ async function startUpdate() {
     }, 400);
   } catch (e) {
     $('updMsg').textContent = '启动更新失败：' + (e.message || e);
-    go.disabled = false; go.textContent = '立即更新';
+    setUpdateBtn('update');
     _updBusy = false;
   }
 }
@@ -5159,9 +5455,10 @@ function fillAiForm(c) {
   $('aiModel').value = c.model || '';
   $('aiKey').value = '';
   $('aiKeyStatus').textContent = c.has_key ? `已保存密钥（尾号 ${c.key_tail || '****'}）` : '尚未保存密钥';
-  $('aiMaxMessages').value = c.max_messages_per_ask || 200;
-  $('aiMaxSteps').value = c.max_steps || 6;
+  $('aiMaxMessages').value = c.max_messages_per_ask || 500;
+  $('aiMaxSteps').value = c.max_steps || 10;
   $('aiCallsPerMin').value = c.max_calls_per_min || 10;
+  $('aiThinking').value = c.thinking_level || 'off';
 }
 
 function onAiProvider(sel) {
@@ -5181,9 +5478,10 @@ function collectAiForm() {
     base_url: $('aiBaseUrl').value.trim(),
     api_key: $('aiKey').value.trim(),
     model: $('aiModel').value.trim(),
-    max_messages_per_ask: parseInt($('aiMaxMessages').value, 10) || 200,
-    max_steps: parseInt($('aiMaxSteps').value, 10) || 6,
+    max_messages_per_ask: parseInt($('aiMaxMessages').value, 10) || 500,
+    max_steps: parseInt($('aiMaxSteps').value, 10) || 10,
     max_calls_per_min: parseInt($('aiCallsPerMin').value, 10) || 10,
+    thinking_level: $('aiThinking').value,
   };
 }
 
@@ -5245,6 +5543,11 @@ function fmtDuration(ms) {
   const all = Math.round(s);
   return `${Math.floor(all / 60)}分${String(all % 60).padStart(2, '0')}秒`;
 }
+function fmtUsage(u) {
+  const total = u ? (Number(u.total_tokens) ||
+    (Number(u.prompt_tokens) || 0) + (Number(u.completion_tokens) || 0)) : 0;
+  return total ? 'token消耗' + fmtTokens(total) : 'token消耗未知';
+}
 
 function addAiNode(cls, html) {
   const el = document.createElement('div');
@@ -5264,13 +5567,55 @@ function addAiStatus(text) {
   return el;
 }
 
-function renderAiText(text, citations) {
-  const map = citations || aiCitations || {};
-  return esc(text).replace(/\[(\d+)\]/g, (m, n) => {
+function renderAiInline(s, map) {
+  return s.replace(/\[(\d+)\]/g, (m, n) => {
     const c = map[n];
     return c ? `<span class="ai-cite" title="${esc(c.group_name)} · ${esc(c.sender)} · ${esc(c.time)}" ` +
       `onclick="jumpAiCitation(${n})">[${n}]</span>` : m;
   });
+}
+
+function renderAiReportCards(body, map) {
+  let html = '<div class="ai-report">', inTopic = false;
+  for (const raw of body.split('\n')) {
+    let line = raw.trim().replace(/^#{1,6}\s*/, '');
+    if (/^\*\*[\s\S]*\*\*$/.test(line)) line = line.slice(2, -2).trim();
+    if (!line) continue;
+    if (/^\*{0,2}话题[：:]/.test(line)) {
+      if (inTopic) html += '</div>';
+      const title = line.replace(/^\*{0,2}话题[：:]\s*/, '').replace(/\*+$/, '').trim();
+      html += `<div class="ai-report-topic">${esc(title)}</div><div class="ai-report-group">`;
+      inTopic = true;
+      continue;
+    }
+    const cardLine = line.replace(/^[-*•]\s+/, '');
+    if (!inTopic) { html += '<div class="ai-report-group">'; inTopic = true; }
+    const m = cardLine.match(/^(\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2})\s*\|\s*([^|]+?)\s*\|\s*(.+)$/);
+    if (m) {
+      html += '<div class="ai-report-card">'
+        + `<span class="ai-report-time">${m[1]}</span>`
+        + `<span class="ai-report-sender">${m[2]}</span>`
+        + `<span class="ai-report-text">${renderAiInline(m[3], map)}</span></div>`;
+    } else {
+      html += `<div class="ai-report-plain">`
+        + `${renderAiInline(cardLine, map)}</div>`;
+    }
+  }
+  if (inTopic) html += '</div>';
+  return html + '</div>';
+}
+
+function renderAiText(text, citations) {
+  const map = citations || aiCitations || {};
+  const all = esc(text);
+  const re = /&lt;日报&gt;([\s\S]*?)(?:&lt;\/日报&gt;|$)/g;
+  let out = '', last = 0, m;
+  while ((m = re.exec(all)) !== null) {
+    out += renderAiInline(all.slice(last, m.index), map);
+    out += renderAiReportCards(m[1], map);
+    last = m.index + m[0].length;
+  }
+  return out + renderAiInline(all.slice(last), map);
 }
 
 async function jumpAiCitation(n) {
@@ -5329,9 +5674,62 @@ async function askAi(question) {
   aiCitations = {};
   $('aiStop').style.display = '';
   addAiNode('user', esc(question));
-  const statusEl = addAiStatus('正在分析…');
+  const thinkBox = document.createElement('div');
+  thinkBox.className = 'ai-thinking open';
+  const thinkHead = document.createElement('div');
+  thinkHead.className = 'ai-thinking-head';
+  thinkHead.innerHTML = '<span class="ai-thinking-arrow">'
+    + '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M3 1.8 L7.2 5 L3 8.2" '
+    + 'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" '
+    + 'stroke-linejoin="round"/></svg></span>'
+    + '<span class="ai-thinking-label">思考中…</span>';
+  const thinkBody = document.createElement('div');
+  thinkBody.className = 'ai-thinking-body';
+  const reasonEl = document.createElement('div');
+  reasonEl.className = 'ai-thinking-reason';
+  thinkBody.appendChild(reasonEl);
+  thinkBox.appendChild(thinkHead);
+  thinkBox.appendChild(thinkBody);
+  aiBody().appendChild(thinkBox);
+  let thinkManual = false, thinkClosed = false, thinkUsage = null;
+  function thinkLabel() {
+    const label = thinkHead.querySelector('.ai-thinking-label');
+    if (!thinkClosed) { label.textContent = '思考中…'; return; }
+    const act = thinkBox.classList.contains('open') ? '点击收起' : '点击查看';
+    label.textContent = '已完成 ' + fmtDuration(performance.now() - t0) + ' · '
+      + fmtUsage(thinkUsage) + ' · ' + act;
+  }
+  function autoScrollThink() {
+    if (!thinkBox.classList.contains('open')) return;
+    const p = aiBody();
+    if (thinkBody.scrollHeight - thinkBody.scrollTop - thinkBody.clientHeight < 48)
+      thinkBody.scrollTop = thinkBody.scrollHeight;
+    if (p.scrollHeight - p.scrollTop - p.clientHeight < 80)
+      p.scrollTop = p.scrollHeight;
+  }
+  thinkHead.onclick = (e) => {
+    e.stopPropagation();
+    thinkManual = true;
+    thinkBox.classList.toggle('open');
+    thinkLabel();
+    aiScroll();
+  };
+  function thinkLine(text) {
+    if (!text) return;
+    const line = document.createElement('div');
+    line.textContent = text;
+    thinkBody.insertBefore(line, reasonEl);
+    autoScrollThink();
+  }
+  function closeThink() {
+    if (thinkClosed) return;
+    thinkClosed = true;
+    if (!thinkManual) thinkBox.classList.remove('open');
+    thinkLabel();
+    if (thinkBox.classList.contains('open')) aiScroll();
+  }
   const botEl = addAiNode('bot', '');
-  const ctx = { botEl, rawText: '', usage: null };
+  const ctx = { botEl, rawText: '' };
   const ctrl = new AbortController();
   ctrl.runId = '';
   aiAbort = ctrl;
@@ -5368,11 +5766,16 @@ async function askAi(question) {
         let obj;
         try { obj = JSON.parse(data); } catch (e) { continue; }
         if (ev === 'status') {
-          statusEl.textContent = obj.text || '';
+          thinkLine(obj.text || '');
           if (obj.run_id) ctrl.runId = obj.run_id;
         } else if (ev === 'tool') {
-          statusEl.textContent = `已调用 ${obj.name}：${obj.summary || ''}`;
+          thinkLine(`已调用 ${obj.name}：${obj.summary || ''}`);
+        } else if (ev === 'reasoning') {
+          reasonEl.textContent += obj.text || '';
+          if (thinkClosed) thinkLabel();
+          autoScrollThink();
         } else if (ev === 'delta') {
+          closeThink();
           ctx.rawText += obj.text || '';
           botEl.innerHTML = renderAiText(ctx.rawText, aiCitations);
           aiScroll();
@@ -5381,47 +5784,46 @@ async function askAi(question) {
           botEl.innerHTML = renderAiText(ctx.rawText, aiCitations);
           aiScroll();
         } else if (ev === 'error') {
-          statusEl.remove();
+          closeThink();
           botEl.className = 'ai-msg error';
           botEl.textContent = obj.message || '分析失败';
         } else if (ev === 'done') {
-          statusEl.textContent = '';
-          ctx.usage = obj.usage || null;
+          closeThink();
+          thinkUsage = obj.usage || null;
+          thinkLabel();
         }
       }
     }
   } catch (e) {
+    closeThink();
     if (e.name !== 'AbortError') {
-      statusEl.remove();
       botEl.className = 'ai-msg error';
       botEl.textContent = '连接中断：' + e.message;
     }
   } finally {
-    if (statusEl.parentNode && !statusEl.textContent.trim()) statusEl.remove();
+    closeThink();
+    thinkLabel();
+    if (!thinkBody.textContent.trim()) thinkBox.remove();
     if (!ctx.rawText && !botEl.textContent.trim()) botEl.remove();
     aiRunning = false;
     aiAbort = null;
     $('aiStop').style.display = 'none';
     if (ctx.rawText) addAiStatus('AI 生成，请点 [编号] 核对原文');
-    if (ctx.rawText || ctx.usage) {
-      const u = ctx.usage;
-      const total = u ? (Number(u.total_tokens) ||
-        (Number(u.prompt_tokens) || 0) + (Number(u.completion_tokens) || 0)) : 0;
+    // 思考框为空被移除时才兜底显示 token，不带耗时
+    if (!thinkBox.isConnected && ctx.rawText) {
       const usageEl = document.createElement('div');
       usageEl.className = 'ai-usage';
-      usageEl.textContent = (total
-        ? `tokens：输入 ${fmtTokens(u.prompt_tokens)} / 输出 ${fmtTokens(u.completion_tokens)} / 合计 ${fmtTokens(total)}`
-        : 'tokens：本次模型未返回用量') + ` · 耗时 ${fmtDuration(performance.now() - t0)}`;
-      usageEl.title = '本次对话所有模型请求累计与实际运行时间';
+      usageEl.textContent = fmtUsage(thinkUsage);
+      usageEl.title = '本次对话所有模型请求累计';
       aiBody().appendChild(usageEl);
       aiScroll();
     }
-    }
+  }
 }
 
 async function clearAiHistory() {
   try { await fetch('/api/ai/history', { method: 'DELETE' }); } catch (e) {}
-  aiBody().querySelectorAll('.ai-msg, .ai-status, .ai-usage').forEach(el => el.remove());
+  aiBody().querySelectorAll('.ai-msg, .ai-status, .ai-thinking, .ai-usage').forEach(el => el.remove());
   const intro = $('aiIntro');
   if (intro) intro.textContent = '已清空对话。回答中的 [编号] 可点击跳回原消息。';
   aiCitations = {};

@@ -36,8 +36,36 @@ SYSTEM_PROMPT = """你是「微博聊天」客户端内置的聊天记录分析�
    不要使用模型自带或猜测的日期，也不要质疑本机日期。
 8. 若上下文给出了「本地日历已统计出」的某天条数，用户问这一天（或换算后等于这一天的「今天」等）
    有多少条消息时直接采用该数字，不要调用工具逐条读取或自己数数。
-9. 统计类问题（谁发言最多、某天/某月多少条、每日条数、各群条数等）必须优先调用 message_stats
-   获取全量精确统计，不要靠 query_messages 抽样逐条计数；回答时写明统计范围和口径。
+9. 仅当用户明确问条数、排行、每日/各群统计时调用 message_stats，并写明统计范围和口径；
+   问「错过了什么重要讨论」「讨论了什么」「总结一下」等需要理解内容的问题时，
+   必须读取消息内容后再回答，不能只报消息条数。
+   message_stats 返回的「1. / 2.」是排名序号，不是证据编号，不要写成 [1][2]。
+10. 读取原文时要留意工具返回的「该范围共 N 条」与「剩余可读预算」：
+   还有更早消息时用 offset=已读条数 继续读取，直到预算用尽或读完；
+   逐条读取有上限（默认最多 500 条 / 24000 字符），预算不足时不能声称读到了全部。
+11. 日报、总结、梳理整天/整月讨论等需要覆盖大量消息的问题：先用 message_stats 看总数；
+   总数超过逐条读取预算（或明显很多）时，必须调用 summarize_range 做全量分块摘要
+   （它覆盖全部消息，超上限会说明未覆盖条数，并附带每段真实可点击的 [编号] 代表消息）。
+   回答中的 [编号] 只能使用工具结果里真实出现的编号，严禁自行编造 [1][2] 之类的序号；
+   需要更多引用时可再用 query_messages / search_messages 读取原文。
+   回答必须写明覆盖范围（例如「共 310 条，已全部纳入摘要」或「共 310 条，仅基于最新 60 条」），
+   不得把部分覆盖说成全部。
+12. 用户要求生成「群聊日报」时，按话题使用下面的卡片格式输出（客户端会渲染成按时间排序的卡片）：
+   先用一两句话写当天总条数、覆盖范围与整体概览，再输出：
+<日报>
+话题：话题一
+14:20 | 发送者 | 该条消息的要点概述 [1]
+15:05 | 发送者 | 该条消息的要点概述 [2]
+话题：话题二
+16:10 | 发送者 | 该条消息的要点概述 [3]
+</日报>
+   最后一行写明覆盖范围（共多少条、覆盖了多少条）。
+   <日报> 只在下面两种情况出现内容：`话题：` 标题行、以及「HH:MM | 发送者 | 内容 [编号]」卡片行；
+   总条数、覆盖范围、整体概览、建议、补充说明、未引用编号的概括等**非群聊具体发言**的内容，
+   一律写在 <日报> 外面（前面或后面）按普通文字输出，不要写进 <日报>，也不要放进卡片。
+   卡片行固定为「HH:MM | 发送者 | 内容 [编号]」：同一话题内按时间从早到晚排序；
+   时间与发送者必须取自该 [编号] 对应的真实消息，编号只能来自工具返回的真实 [编号]；
+   没有真实编号支撑的概括放进卡片外的概览文字，不要放进卡片。
 """
 
 _LOCK = threading.Lock()
@@ -88,6 +116,7 @@ def public_config():
         "max_context_chars": cfg["max_context_chars"],
         "max_steps": cfg["max_steps"],
         "max_calls_per_min": cfg["max_calls_per_min"],
+        "thinking_level": cfg["thinking_level"],
         "privacy_accepted": cfg["privacy_accepted"],
         "configured": ai_llm.is_configured(cfg),
     }
@@ -227,6 +256,18 @@ def clear_history():
         conn.close()
 
 
+def _msg_reasoning(msg):
+    """提取模型返回的思考文本（兼容 reasoning_content / reasoning / thinking）。"""
+    return (msg.get("reasoning_content") or msg.get("reasoning")
+            or msg.get("thinking") or "")
+
+
+def _history_msg(msg):
+    """回传对话历史时去掉思考字段，避免部分服务商拒绝 assistant.reasoning_content。"""
+    return {k: v for k, v in msg.items()
+            if k not in ("reasoning_content", "reasoning", "thinking")}
+
+
 def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_count=None):
     """生成器：逐条产出 SSE 事件字典，供 serve.py 写出。"""
     cfg = load_config()
@@ -260,6 +301,7 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
     final_chunks = []
     usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     usage_ok = False
+    nudged = False
     try:
         yield {"event": "status", "data": {"run_id": run_id, "text": "正在分析提问…"}}
         for _step in range(int(cfg["max_steps"])):
@@ -269,16 +311,29 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
                                    usage_out=usage_total)
             if any(usage_total.values()):
                 usage_ok = True
+            reason = _msg_reasoning(msg)
+            if reason:
+                yield {"event": "reasoning", "data": {"text": reason}}
             calls = msg.get("tool_calls") or []
             if not calls:
-                # 模型没调工具：若已有证据则进入流式汇总，否则直接输出这段回答
-                if collector.citations:
+                # 只做了条数统计、一条消息正文都没读时，不让模型拿纯数字草草收尾
+                if (not nudged and not collector.citations and tool_log
+                        and any(t["name"] == "message_stats" for t in tool_log)):
+                    nudged = True
+                    messages.append(_history_msg(msg))
+                    messages.append({"role": "user", "content":
+                        "你还没有读取任何聊天消息正文。请调用 query_messages 或 "
+                        "search_messages 读取相关消息，再基于原文回答用户的问题；"
+                        "不要只根据条数统计下结论，也不要把排名序号写成 [编号] 引用。"})
+                    continue
+                # 模型没调工具：若已有证据或工具结果（含 summarize_range/message_stats）则进入流式汇总
+                if collector.citations or tool_log:
                     break
                 text = msg.get("content") or ""
                 final_chunks.append(text)
                 yield {"event": "delta", "data": {"text": text}}
                 break
-            messages.append(msg)
+            messages.append(_history_msg(msg))
             for call in calls:
                 if cancel.is_set():
                     raise ai_llm.LLMError("CANCELLED")
@@ -289,7 +344,10 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
                 except Exception:
                     args = {}
                 try:
-                    result = ai_tools.run_tool(conn, name, args, collector, cfg)
+                    result = ai_tools.run_tool(conn, name, args, collector, cfg,
+                                               usage_out=usage_total)
+                    if any(usage_total.values()):
+                        usage_ok = True
                     tool_log.append({"name": name, "args": args, "count": len(collector.citations)})
                     yield {"event": "tool", "data": {
                         "name": name, "summary": result.split("\n", 1)[0][:100]}}
@@ -308,15 +366,19 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
                     "content": "已达到检索步数上限，请直接基于以上编号证据回答用户问题，不要再调用工具。",
                 })
 
-        if collector.citations and not final_chunks:
+        if (collector.citations or tool_log) and not final_chunks:
             messages.append({
                 "role": "user",
-                "content": "请基于以上编号证据，简洁回答用户最初的问题；每个事实性结论后用 [编号] 标注来源，不要再调用工具。",
+                "content": "请基于以上证据与工具结果，简洁回答用户最初的问题；"
+                           "来自消息原文的事实性结论用 [编号] 标注来源，并写明覆盖范围"
+                           "（共多少条、覆盖了多少条），不要再调用工具。",
             })
             for ev in ai_llm.chat_stream(cfg, messages, cancel=cancel):
                 if ev["type"] == "delta":
                     final_chunks.append(ev["text"])
                     yield {"event": "delta", "data": {"text": ev["text"]}}
+                elif ev["type"] == "reasoning":
+                    yield {"event": "reasoning", "data": {"text": ev["text"]}}
                 elif ev["type"] == "done":
                     if ai_llm.add_usage(usage_total, ev.get("usage")):
                         usage_ok = True
