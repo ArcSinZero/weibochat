@@ -26,15 +26,17 @@ from urllib.parse import urlparse, parse_qs, urljoin
 import urllib.request
 import zipfile
 
-from store import (DB_PATH, count_messages, get_conn, get_meta, get_message,
+from store import (DB_PATH, count_messages, daily_message_counts, get_conn, get_meta, get_message,
                    is_system_row, list_groups, list_senders, mark_revoked_by_mids,
-                   messages_around, owner_unread_counts, preview_map,
-                   unread_counts,
+                   mark_read as store_mark_read, messages_around,
+                   owner_unread_counts, preview_map, seed_read_mid, unread_counts,
                    query_messages, quote_author_names, quote_target, revoked_mids, set_meta,
                    get_name_mode, set_name_mode, NAME_MODES,
-                   touch_group_last, touch_sync, update_group, upsert_group,
+                   touch_group_last, touch_sync, upsert_group,
                    upsert_message, upsert_members, upsert_user)
 from paths import data_dir, resource_dir, app_root
+import ai_agent
+import ai_tools
 from version import APP_NAME, APP_VERSION
 from weibo_api import LoginRequired, WeiboClient
 import auth
@@ -374,7 +376,7 @@ SYNC = SyncManager()
 # 收到推送 → 直接入库 → 通过 SSE 推给界面，前端一个请求都不用发。
 
 class Hub:
-    """SSE 订阅者广播。未读计数持久化在 groups.unread，重启不丢。"""
+    """SSE 订阅者广播。未读由本地 read_mid 游标推导，重启不丢。"""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -497,10 +499,10 @@ def reconcile_recalls(group_id, force=False):
 
 
 def unread_map():
-    """各群未读数（现算，排除升级/进群/新微博等系统提示）。"""
+    """各群未读数：read_mid 之后、非系统、非自己发言的消息。"""
     conn = get_conn()
     try:
-        return unread_counts(conn)
+        return unread_counts(conn, _self_uid())
     except Exception:
         return {}
     finally:
@@ -508,10 +510,10 @@ def unread_map():
 
 
 def owner_unread_map():
-    """各群未读中群主消息的条数（展示时从库里现算）。"""
+    """各群未读中群主真实发言的条数（红气泡）。"""
     conn = get_conn()
     try:
-        return owner_unread_counts(conn)
+        return owner_unread_counts(conn, _self_uid())
     except Exception:
         return {}
     finally:
@@ -519,10 +521,10 @@ def owner_unread_map():
 
 
 def mark_read(gid):
-    """本地清零（服务端的已读位置由 last_read_mid 记录，不回写微博）。"""
+    """把本地已读游标推进到该会话最新 mid；不回写微博服务端。"""
     conn = get_conn()
     try:
-        update_group(conn, gid, unread=0)
+        store_mark_read(conn, gid)
     finally:
         conn.close()
 
@@ -700,11 +702,19 @@ def on_push_dm(payload):
             name = row["name"] or ""
             if row["kind"] != "user":
                 conn.execute("UPDATE groups SET kind='user' WHERE group_id=?", (conv,))
+        else:
+            upsert_group(conn, conv, r["sender"] or conv, commit=False, kind="user")
         added = upsert_message(conn, conv, r["mid"], r["sender"], r["content"],
                                r["time_str"], r["ts"], r["uid"], r["extra"],
                                type=r["type"], media_type=r["media_type"],
                                sub_type=r["sub_type"], recall=r["recall"])
         if added:
+            # 新会话的第一条推送：游标定在这条之前，使这条及后续消息可计未读，
+            # 同时后续首次同步的历史不会被整批算成未读。
+            try:
+                seed_read_mid(conn, conv, top=max(0, int(r["mid"]) - 1), commit=False)
+            except (TypeError, ValueError):
+                pass
             if r["uid"]:
                 upsert_user(conn, r["uid"], screen_name=r["screen_name"], commit=False)
             touch_group_last(conn, conv, r["mid"], r["ts"], r["content"], commit=False,
@@ -715,8 +725,6 @@ def on_push_dm(payload):
                 system = (is_system_row(r.get("recall"), r.get("type"), r.get("uid"))
                           or bool(m.get("sys_type")))
                 from_other = not system
-                conn.execute("UPDATE groups SET unread=COALESCE(unread,0)+1 "
-                             "WHERE group_id=?", (conv,))
         conn.commit()
     finally:
         conn.close()
@@ -823,8 +831,7 @@ def on_push(payload):
     revoked_inplace = False     # 原地撤回：同 mid 的原文被服务端改写成 344
     conn = get_conn()
     try:
-        if name:
-            upsert_group(conn, gid, name, commit=False)
+        upsert_group(conn, gid, name, commit=False)
         # 原地撤回的判定：upsert 前这个 mid 还没在 revoked_local 里，upsert 后出现了，
         # 说明本次推送把库里原文就地改写成 344。只有这种「本次新登记」才广播，
         # 重复推送同一条 344 不会再惊动界面。
@@ -839,6 +846,10 @@ def on_push(payload):
                 _is_revoked_local(conn, gid, r["mid"])):
             revoked_inplace = True
         if added:
+            try:
+                seed_read_mid(conn, gid, top=max(0, int(r["mid"]) - 1), commit=False)
+            except (TypeError, ValueError):
+                pass
             if r["uid"]:
                 upsert_user(conn, r["uid"], screen_name=r["screen_name"], commit=False)
                 upsert_members(conn, gid, [{"uid": r["uid"]}], commit=False)
@@ -848,8 +859,6 @@ def on_push(payload):
             # 系统提示同样入库/展示，但不触发托盘闪烁。
             if not (r["uid"] and r["uid"] == _self_uid()):
                 from_other = not is_system_row(r.get("recall"), r.get("type"), r.get("uid"))
-                conn.execute("UPDATE groups SET unread=COALESCE(unread,0)+1 "
-                             "WHERE group_id=?", (gid,))
         conn.commit()
     finally:
         conn.close()
@@ -1692,7 +1701,8 @@ def _wipe_local_data():
     """
     removed, failed = [], []
     targets = [Path(str(DB_PATH) + s) for s in ("", "-wal", "-shm")]
-    targets += [data_dir() / "media", data_dir() / "file", ROOT / "user_data"]
+    targets += [data_dir() / "media", data_dir() / "file", ROOT / "user_data",
+                data_dir() / "ai_config.dat"]
     for p in targets:
         try:
             if p.is_dir():
@@ -1741,6 +1751,27 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, obj, status=200):
         self._send(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+    def _ai_body(self):
+        """AI 接口统一读请求体并校验来源；失败时已回错误响应，返回 None。"""
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(n) if n else b""
+        if not self._same_origin():
+            self._json({"ok": False, "error": "非法来源"}, 403)
+            return None
+        try:
+            return json.loads(raw) if raw else {}
+        except Exception:
+            return {}
+
+    def _sse_start(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
 
     def _same_origin(self):
         """校验请求来自本站页面，用于挡跨站表单/跨源 POST。
@@ -2207,13 +2238,14 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(SYNC.status())
                 elif path == "/api/groups":
                     rows = [dict(r) for r in list_groups(conn)]
-                    umap = unread_counts(conn)
-                    omap = owner_unread_counts(conn)
+                    me = _self_uid()
+                    umap = unread_counts(conn, me)
+                    omap = owner_unread_counts(conn, me)
                     # 预览同样现算：从消息表取最近一条非系统提示消息，
                     # 不信任 last_preview 快照（历史遗留的系统提示/旧消息就清掉了）
                     pmap = preview_map(conn)
                     for r in rows:
-                        # 未读一律用现算值（排除系统提示），不用 groups.unread 原值
+                        # 未读由本地 read_mid 游标现算，不用 groups.unread 旧列
                         r["unread"] = umap.get(r["group_id"], 0)
                         r["owner_unread"] = omap.get(r["group_id"], 0)
                         r["last_preview"] = pmap.get(r["group_id"], "")
@@ -2242,6 +2274,24 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"off": owner_alert_off(conn)})
                 elif path == "/api/folded":
                     self._json({"folded": folded_list(conn)})
+                elif path == "/api/ai/config":
+                    self._json(ai_agent.public_config())
+                elif path == "/api/ai/history":
+                    self._json({"sessions": ai_agent.get_history()})
+                elif path == "/api/ai/estimate":
+                    try:
+                        days = min(90, max(1, int(one("days") or 30)))
+                    except ValueError:
+                        days = 30
+                    self._json(ai_tools.scope_preview(
+                        conn, ai_agent.load_config(), one("group_id"), days=days))
+                elif path == "/api/calendar/counts":
+                    # 日历按天发言热度：排除系统提示，日期范围与搜索口径一致
+                    self._json({"days": daily_message_counts(
+                        conn,
+                        group_id=one("group_id") or None,
+                        date_from=one("from") or None,
+                        date_to=one("to") or None)})
                 elif path == "/api/messages/count":
                     # 未读条数：游标之后还剩多少条。定位视图只载入锚点前后各一段，
                     # 中间到真正最新之间是空的，前端数不出来，只能问库。
@@ -2348,8 +2398,56 @@ class Handler(BaseHTTPRequestHandler):
         # 于是「改了 CSS 重启还是老样子」——这类排查浪费过好几次时间。
         self._send(200, f.read_bytes(), ctype, cache="no-store, must-revalidate")
 
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/ai/history":
+            if not self._same_origin():
+                self._json({"ok": False, "error": "非法来源"}, 403)
+                return
+            ai_agent.clear_history()
+            self._json({"ok": True})
+            return
+        self._json({"ok": False, "error": "not found"}, 404)
+
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/ai/"):
+            body = self._ai_body()
+            if body is None:
+                return
+            p = parsed.path
+            if p == "/api/ai/config":
+                ai_agent.merge_key(body)
+                self._json({"ok": True, "config": ai_agent.public_config()})
+            elif p == "/api/ai/test":
+                ok, msg = ai_agent.test_config(body)
+                self._json({"ok": ok, "message": msg})
+            elif p == "/api/ai/stop":
+                self._json({"ok": ai_agent.stop_run(str(body.get("run_id") or ""))})
+            elif p == "/api/ai/history/clear":
+                ai_agent.clear_history()
+                self._json({"ok": True})
+            elif p == "/api/ai/ask":
+                run_id, cancel = ai_agent.start_run()
+                self._sse_start()
+                conn = get_conn()
+                try:
+                    for ev in ai_agent.ask(conn, body.get("question"),
+                                           body.get("group_id"), run_id, cancel,
+                                           selected_date=body.get("date"),
+                                           local_count=body.get("local_count")):
+                        line = (f"event: {ev['event']}\ndata: "
+                                f"{json.dumps(ev['data'], ensure_ascii=False)}\n\n")
+                        self.wfile.write(line.encode("utf-8"))
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    cancel.set()
+                    ai_agent.end_run(run_id)
+                finally:
+                    conn.close()
+            else:
+                self._json({"ok": False, "error": "not found"}, 404)
+            return
         if parsed.path == "/api/update/start":
             # 触发更新：下载 zip + 启动独立更新器。 destructive，校验来源与 content-type。
             n = int(self.headers.get("Content-Length") or 0)
