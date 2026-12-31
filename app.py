@@ -272,7 +272,7 @@ def main():
         threading.Thread(target=closer, daemon=True).start()
 
     # WebView2 配置/缓存目录：统一走 data_dir()（exe 同目录的 data/webview，
-    # 可用 WB_DATA_DIR 覆盖）。不能用 __file__ 推导——打包后那会指向 _internal，
+    # 可用 WB_DATA_DIR 覆盖）。不能用 __file__ 推导——打包后那会指向 internal，
     # 缓存会混进程序文件里（曾导致分发版带上运行时产生的 profile）。
     storage = data_dir() / "webview"
     storage.mkdir(parents=True, exist_ok=True)

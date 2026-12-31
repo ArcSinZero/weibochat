@@ -32,6 +32,7 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
+    contents_directory='internal',   # 默认 _internal；去掉下划线，仅需改这里即可
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,

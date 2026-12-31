@@ -33,7 +33,7 @@
 
 如果 8765 端口已被本程序占用，启动脚本会提示“已经在运行”，避免重复开实例。
 
-主程序与独立更新器 `updater.exe` 需要同时放在安装目录里，才支持自动更新（见第 9 节）。
+主程序与独立更新器 `updater.exe`（位于安装目录的 `internal/` 下）需要同时存在，才支持自动更新（见第 9 节）。
 
 ### 2.2 源码运行
 
@@ -474,17 +474,17 @@ pyinstaller 微博聊天.spec
 
 ### 自动更新与独立更新器
 
-自动更新需要两个 exe 同时放在安装目录里：主程序 `微博聊天.exe`，以及独立更新器 `updater.exe`。后者单独打包（onefile，仅标准库），`updater.spec` 已把输出目录直接设为 `dist/微博聊天/`，打出来就和安装目录并排，无需手动拷贝：
+自动更新需要两个 exe：安装目录根目录的主程序 `微博聊天.exe`，以及 `internal/` 下的独立更新器 `updater.exe`。后者单独打包（onefile，仅标准库），`updater.spec` 已把输出目录直接设为 `dist/微博聊天/internal/`，无需手动拷贝：
 
 ```bash
 pyinstaller 微博聊天.spec     # 先打主程序，输出 dist/微博聊天/
-pyinstaller updater.spec      # 再打更新器，直接输出 dist/微博聊天/updater.exe
+pyinstaller updater.spec      # 再打更新器，直接输出 dist/微博聊天/internal/updater.exe
 ```
 
-顺序不能反：主程序打包用的 `COLLECT` 会重建整个 `dist/微博聊天/`，先打更新器会被清掉。
+顺序不能反：主程序打包用的 `COLLECT` 会重建整个 `dist/微博聊天/`（含 `internal/`），先打更新器会被清掉。
 
-发布新版本时，在 GitHub 上创建 Release，并上传一个 **zip 格式的更新包**（标准库 `zipfile` 才能解压，7z 不行）。zip 内容就是 `dist/微博聊天/` 里的程序文件（可带一层顶层文件夹，也可直接平铺；更新器会自动识别）。建议命名 `微博聊天 vX.Y.Z-win.zip`。只有 7z 包时，客户端会提示去 Releases 页面手动下载。
+发布新版本时，在 GitHub 上创建 Release，并上传一个 **zip 格式的更新包**（标准库 `zipfile` 才能解压，7z 不行）。zip 内容就是 `dist/微博聊天/` 里的程序文件（可带一层顶层文件夹，也可直接平铺；更新器会自动识别）。建议命名 `weibochat vX.Y.Z.zip`（与 Release tag 对应，如 `weibochat v1.3.2.zip`）。只有 7z 包时，客户端会提示去 Releases 页面手动下载。
 
-更新流程：检查结果缓存 30 分钟，比对 `version.py` 里的版本号；有更新时用户点「立即更新」→ 下载 zip 到 `temp/` → 启动 `updater.exe` → 主程序退出 → 更新器等进程结束，解压覆盖程序文件（**保留 `data/`、`cookies.dat`、`temp/`**）→ 重新启动 `微博聊天.exe`。聊天记录、AI 配置与登录凭证全程不动。
+更新流程：检查结果缓存 30 分钟，比对 `version.py` 里的版本号；有更新时用户点「立即更新」→ 下载 zip 到 `temp/` → 启动 `internal/updater.exe` → 主程序退出 → 更新器等进程结束，解压覆盖程序文件（**保留 `data/`、`cookies.dat`、`temp/`**，其余包括更新器自身都会被新包覆盖）→ 重新启动 `微博聊天.exe`。聊天记录、AI 配置与登录凭证全程不动。
 
 > 更新器会从系统临时目录的副本运行，以便覆盖安装目录里正在使用的 exe；日志写在 `temp/updater.log`，更新失败时可用于排查。

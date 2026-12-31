@@ -53,8 +53,8 @@ def _newer(latest, current):
 def _pick_asset(assets):
     """从 Releases 资产里挑一个适合自动更新的 .zip，返回 (name, url, size)。
 
-    Python 标准库只能解 zip，所以只认 .zip。优先名字里带 win/微博/windows 的，
-    避免误选源码包。没有 .zip 时返回 (None, None, None)。
+    Python 标准库只能解 zip，所以只认 .zip。优先名字里带 weibochat v / win /
+    微博 / windows 的，避免误选源码包。没有 .zip 时返回 (None, None, None)。
     """
     zips = [a for a in (assets or [])
             if str(a.get("name", "")).lower().endswith(".zip")]
@@ -62,7 +62,8 @@ def _pick_asset(assets):
         return None, None, None
     def score(a):
         n = str(a.get("name", "")).lower()
-        return (("win" in n or "微博" in n or "windows" in n), -len(n))
+        return (("win" in n or "微博" in n or "windows" in n
+                 or n.startswith("weibochat v")), -len(n))
     a = sorted(zips, key=score, reverse=True)[0]
     return a.get("name"), a.get("browser_download_url"), a.get("size")
 
@@ -107,7 +108,7 @@ def check_for_update(current=APP_VERSION, force=False, conn=None, timeout=REQUES
         own_conn = True
     try:
         if not force:
-            raw = _cache_read(conn)
+            raw = _cache_read(conn, current)
             if raw:
                 d = dict(raw)
                 d["cached"] = True
@@ -128,14 +129,22 @@ def check_for_update(current=APP_VERSION, force=False, conn=None, timeout=REQUES
                 "error": None,
             }
         d["cached"] = False
-        _cache_write(conn, d)
+        # 只缓存成功的 Release 信息；网络错误不缓存，避免恢复网络后仍报失败
+        if d["ok"]:
+            _cache_write(conn, d)
         return d
     finally:
         if own_conn:
             conn.close()
 
 
-def _cache_read(conn):
+def _cache_read(conn, current=None):
+    """读缓存的远端 Release 信息，current / available 一律按当前运行的版本实时重算。
+
+    data/ 在自动更新时会被保留，所以 1.3.0 写下的缓存会带进 1.3.1；
+    若直接返回旧缓存里的 current 和 available，升级完成后仍会显示
+    「v1.3.0 → v1.3.1」和更新红点，直到 30 分钟缓存过期。
+    """
     try:
         from store import get_meta
         raw = get_meta(conn, CACHE_KEY)
@@ -146,7 +155,14 @@ def _cache_read(conn):
             return None
         if time.time() - float(d["ts"]) > CACHE_TTL:
             return None
-        return d.get("data")
+        data = d.get("data")
+        if not isinstance(data, dict) or not data.get("ok") or data.get("status") != "ok":
+            return None
+        data = dict(data)
+        if current is not None:
+            data["current"] = current
+            data["available"] = bool(_newer(data.get("latest"), current))
+        return data
     except Exception:
         return None
 

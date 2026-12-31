@@ -1,6 +1,6 @@
 """独立更新器：等主程序退出 → 覆盖程序文件 → 重启主程序。
 
-单独打包成 updater.exe（见 updater.spec），随主程序一起放在安装目录。
+单独打包成 updater.exe（见 updater.spec），放在安装目录的 internal 下。
 主程序收到「立即更新」后：下载 zip 到 temp/ → 启动本更新器 → 自己退出。
 本更新器做三件事：
 
@@ -24,7 +24,9 @@ import zipfile
 from pathlib import Path
 
 # 解压时这些名字绝不能被覆盖/删除：本机数据与用户凭证
-PRESERVE = {"data", "cookies.dat", "cookies.json", "temp", "updater.exe"}
+# 更新器自身在 internal/updater.exe，不在此列，因此会随新版本更新；
+# 运行时它已从系统临时目录的副本启动，覆盖 internal 里的旧文件不受影响。
+PRESERVE = {"data", "cookies.dat", "cookies.json", "temp"}
 WAIT_TIMEOUT = 60          # 等主程序退出的秒数
 
 

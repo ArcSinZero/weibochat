@@ -5713,6 +5713,18 @@ function closeChoice(action) {
 let _updInfo = null;
 let _updBusy = false;
 let _curChangelog = null;
+let _updDownloading = false;   // 后端下载进行中：关窗不中断，重开窗口要恢复进度条
+let _updPollTimer = null;      // 全局唯一进度轮询，避免重开窗口叠多个定时器
+let _updTicking = false;       // 防止立即拉取与定时轮询并发重复处理
+let _updQuitting = false;      // ready 只触发一次退出安装
+
+function clearUpdateDot() {
+  const v = $('sidebarVersion');
+  if (!v) return;
+  window.__updLatest = '';
+  v.textContent = `v${window.__appVer || ''}`;
+  v.classList.remove('has-dot');
+}
 
 function showUpdateDot(latest) {
   const v = $('sidebarVersion');
@@ -5731,17 +5743,23 @@ async function silentUpdateCheck() {
     const d = await (await fetch('/api/update/check', { cache: 'no-store' })).json();
     if (d && d.ok) {
       _updInfo = d;
-      if (d.available) {
-        showUpdateDot(d.latest);
-        // 静默结果晚于用户打开版本窗口时，顺手把窗口切到「新版本 + 立即更新」
-        const mask = $('updateMask');
-        if (!_updBusy && mask && mask.style.display !== 'none') updShowNewVersion(d);
+      if (d.available) showUpdateDot(d.latest);
+      else clearUpdateDot();
+      // 静默结果晚于用户打开版本窗口时，同步刷新窗口（含升级后旧缓存被纠正的情况）
+      const mask = $('updateMask');
+      if (!_updBusy && !_updDownloading && mask && mask.style.display !== 'none') {
+        if (d.available) updShowNewVersion(d);
+        else updShowCurrentVersion();
       }
     }
   } catch (e) { /* 离线/无 Release：静默，不打扰 */ }
 }
 
-function closeUpdate() { $('updateMask').style.display = 'none'; }
+/* 下载在后端后台线程跑：点遮罩外面、按 Esc 都可以关窗，
+   但全局轮询不停，重新打开版本页会按服务端状态恢复进度条。 */
+function closeUpdate() {
+  $('updateMask').style.display = 'none';
+}
 function maybeCloseUpdate(ev) { if (ev.target === $('updateMask')) closeUpdate(); }
 
 // 更新按钮四种状态：check（检查更新）/ checking（正在检查）/ update（立即更新）/ downloading / retry
@@ -5755,10 +5773,52 @@ function setUpdateBtn(mode) {
   btn.textContent = labels[mode] || '检查更新';
 }
 
+function updShowProgress(pct, msg) {
+  $('updBar').style.display = 'block';
+  $('updBarIn').style.width = (pct || 0) + '%';
+  $('updMsg').textContent = msg || '';
+  setUpdateBtn('downloading');
+}
+
+function stopUpdatePoll() {
+  if (_updPollTimer) { clearInterval(_updPollTimer); _updPollTimer = null; }
+}
+
+async function tickUpdateProgress() {
+  if (_updTicking) return;
+  _updTicking = true;
+  try {
+    const s = await (await fetch('/api/update/status', { cache: 'no-store' })).json();
+    $('updBarIn').style.width = (s.pct || 0) + '%';
+    $('updMsg').textContent = s.msg || '';
+    if (s.state === 'error') {
+      stopUpdatePoll();
+      _updDownloading = false;
+      $('updMsg').textContent = '更新失败：' + (s.error || s.msg || '未知错误');
+      setUpdateBtn('retry');
+      _updBusy = false;
+    } else if (s.state === 'ready') {
+      stopUpdatePoll();
+      $('updMsg').textContent = '下载完成，正在退出程序以完成安装…';
+      if (!_updQuitting) {
+        _updQuitting = true;
+        const api = window.pywebview && window.pywebview.api;
+        if (api && api.quit_for_update) api.quit_for_update().catch(() => {});
+      }
+    }
+  } catch (e) { /* 服务即将退出时的请求失败属正常 */ }
+  finally { _updTicking = false; }
+}
+
+function pollUpdateProgress() {
+  if (!_updPollTimer) _updPollTimer = setInterval(tickUpdateProgress, 400);
+  tickUpdateProgress();
+}
+
 // 有新版本时直接改写版本信息区：版本行变「v当前 → v最新」，下方换新版本更新说明
 function updShowNewVersion(d) {
   const latest = String(d.latest || '').replace(/^v/i, '');
-  const cur = String(d.current || window.__appVer || '').replace(/^v/i, '');
+  const cur = String(window.__appVer || d.current || '').replace(/^v/i, '');
   const big = $('updVerBig');
   big.className = 'upd-ver-big upd-ver-row';
   big.innerHTML = `<span class="upd-cur">v${esc(cur)}</span>`
@@ -5787,6 +5847,7 @@ function updShowCurrentVersion() {
   big.textContent = 'v' + (window.__appVer || '');
   $('updChangelog').textContent = _curChangelog || '';
   setUpdateBtn('check');
+  clearUpdateDot();
 }
 
 // 点侧栏版本号打开「版本信息」窗口：顶部显示当前版本，下面是 changelog.txt 里
@@ -5801,6 +5862,19 @@ async function openVersion() {
   big.textContent = 'v' + (window.__appVer || '');
   $('updChangelog').textContent = '';
   setUpdateBtn('check');
+  // 下载在后端后台线程跑：重开版本窗口时先按服务端状态恢复进度条，
+  // 不让「关窗再打开」把正在进行的下载进度抹掉。
+  let st = null;
+  try {
+    st = await (await fetch('/api/update/status', { cache: 'no-store' })).json();
+    if (st && (st.state === 'downloading' || st.state === 'ready')) {
+      _updBusy = true;
+      _updDownloading = true;
+      updShowProgress(st.pct, st.msg || '正在下载更新包…');
+      pollUpdateProgress();
+      return;
+    }
+  } catch (e) { /* 读不到状态就按普通版本窗口展示 */ }
   if (_curChangelog === null) {
     try {
       const d = await (await fetch('/api/changelog', { cache: 'no-store' })).json();
@@ -5811,6 +5885,10 @@ async function openVersion() {
   }
   if (_updInfo && _updInfo.ok && _updInfo.available) updShowNewVersion(_updInfo);
   else updShowCurrentVersion();
+  if (st && st.state === 'error') {
+    $('updMsg').textContent = '更新失败：' + (st.error || st.msg || '未知错误');
+    if (_updInfo && _updInfo.ok && _updInfo.available && _updInfo.asset_url) setUpdateBtn('retry');
+  }
 }
 
 // 同一个按钮：有新版本且可自动更新时执行更新，否则执行检查
@@ -5838,6 +5916,7 @@ async function checkUpdate() {
       toast('检查失败：' + (d.error || '网络不可用'));
     } else if (!d.available) {
       updShowCurrentVersion();
+      clearUpdateDot();
       toast('已是最新版本');
     } else {
       updShowNewVersion(d);
@@ -5853,9 +5932,8 @@ async function checkUpdate() {
 async function startUpdate() {
   if (!_updInfo || !_updInfo.asset_url || _updBusy) return;
   _updBusy = true;
-  setUpdateBtn('downloading');
-  $('updBar').style.display = 'block';
-  $('updBarIn').style.width = '0%';
+  _updDownloading = true;
+  updShowProgress(0, '正在下载更新包…');
   try {
     const r = await fetch('/api/update/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -5864,25 +5942,10 @@ async function startUpdate() {
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
     // 轮询下载进度；下载完成后让主程序退出，更新器接管
-    const timer = setInterval(async () => {
-      try {
-        const s = await (await fetch('/api/update/status', { cache: 'no-store' })).json();
-        $('updBarIn').style.width = (s.pct || 0) + '%';
-        $('updMsg').textContent = s.msg || '';
-        if (s.state === 'error') {
-          clearInterval(timer);
-          $('updMsg').textContent = '更新失败：' + (s.error || s.msg || '未知错误');
-          setUpdateBtn('retry');
-          _updBusy = false;
-        } else if (s.state === 'ready') {
-          clearInterval(timer);
-          $('updMsg').textContent = '下载完成，正在退出程序以完成安装…';
-          const api = window.pywebview && window.pywebview.api;
-          if (api && api.quit_for_update) api.quit_for_update().catch(() => {});
-        }
-      } catch (e) { /* 服务即将退出时的请求失败属正常 */ }
-    }, 400);
+    pollUpdateProgress();
   } catch (e) {
+    stopUpdatePoll();
+    _updDownloading = false;
     $('updMsg').textContent = '启动更新失败：' + (e.message || e);
     setUpdateBtn('update');
     _updBusy = false;

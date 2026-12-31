@@ -213,7 +213,7 @@ class SyncManager:
             """阶段一锚点，返回 (水位 mid, 时间下限)。
 
             水位取 sync_state.last_synced_mid：由 sync_group/sync_dm 翻页结束时
-            写入，也会在「推送全程健康」时由 _advance_push_cursor 每 5 分钟推进
+            写入，也会在「推送全程健康」时由 _advance_push_cursor 每 30 分钟推进
             到本地 MAX(msg_key)（断过线则本进程冻结推进）。它只记录「已确认
             连续」的位置，不像本地 MAX 那样会被刚连上推送的一条新消息抬高。
             以前图省事直接取本地 MAX(msg_key)，程序一打开推送就把最新一条先写
@@ -623,7 +623,7 @@ _RT = {"client": None, "rt": None, "lock": threading.Lock()}
 # 不再把开着时已由推送入库的那段整段重扫；节流窗口本身就是向前覆盖的冗余。
 # 但一旦推送断过线，本地 mid 序列可能有缺口、且重连不补历史，此时必须冻结推进，
 # 把游标留在旧位置，交给下次启动同步多翻一段兜住缺口。
-_PUSH_CURSOR_FLUSH_SEC = 300        # 每 5 分钟推进一次
+_PUSH_CURSOR_FLUSH_SEC = 1800       # 每 30 分钟推进一次
 _PUSH_CURSOR_BOOT_GRACE = 300       # 启动后 5 分钟内不推进：让启动同步跑完，也避免刚连上的推送抢跑
 _PUSH_CURSOR = {"boot": time.monotonic(), "last": {}, "dirty": False, "lock": threading.Lock()}
 
@@ -1772,7 +1772,7 @@ def start_update(url, total_hint=None):
         app_dir = app_root()
         log = app_dir / "temp" / "updater.log"
         if getattr(sys, "frozen", False):
-            updater = app_dir / "updater.exe"
+            updater = app_dir / "internal" / "updater.exe"
             cmd = [str(updater)]
         else:
             # 源码运行：用当前解释器跑 updater.py
