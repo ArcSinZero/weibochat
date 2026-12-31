@@ -103,8 +103,11 @@ class SyncManager:
                 "phase": "recent",
                 "phaseLabel": "正在补齐会话历史" if targets else "正在拉取新消息",
                 "percent": 0.0, "new": 0, "elapsed": 0, "etaSec": None,
-                "current": "", "groups": [], "doneGroups": 0, "totalGroups": 0,
-                "oldest_ts": None,
+                "current": "", "current_gid": "", "groups": [],
+                "doneGroups": 0, "totalGroups": 0, "oldest_ts": None,
+                # 本轮按会话累计的新入库条数：前端据此判断「当前群有新消息落库」，
+                # 不必等整轮同步跑完才重刷正文
+                "written": {},
             }
         self._stop.clear()
         threading.Thread(target=self._worker, args=(targets,), daemon=True).start()
@@ -236,10 +239,16 @@ class SyncManager:
         def make_hook(phase, groups, done=None):
             def hook(info):
                 gid = info["gid"]
-                base_new[0] += info["new"] - prev.get(gid, 0)
+                delta = info["new"] - prev.get(gid, 0)
                 prev[gid] = info["new"]
                 with self._lock:
-                    self.state["new"] = base_new[0]
+                    if delta > 0:
+                        base_new[0] += delta
+                        self.state["new"] = base_new[0]
+                        # 按会话累计写入条数，供前端「边补边刷」判断当前群是否有新消息
+                        w = self.state["written"]
+                        w[gid] = w.get(gid, 0) + delta
+                    self.state["current_gid"] = gid
                     # 当前翻到的最早一条消息的日期，让进度条显示「补到哪天了」
                     if info.get("oldest_ts"):
                         self.state["oldest_ts"] = int(info["oldest_ts"])
@@ -949,11 +958,15 @@ def _api_client():
 
 
 # ---------- 链接预览卡片 ----------
-# 只有「整条消息就是一个链接」时前端才来要预览。只处理微博链接：
-# 展开 t.cn 短链、取到微博 bid 后走登录态 statuses/show 拿作者/正文/配图。
-# 非微博链接不做卡片（抓 og: 网页标签会卡住界面），直接返回失败让前端保持原链接。
+# 只有「整条消息就是一个链接」时前端才来要预览。支持六站：
+# 微博（t.cn 展开 + 登录态 statuses/show 取作者/正文/配图）、
+# B站（b23.tv 展开 + OG 标签）、微信公众号（OG 标签 + 作者兜底）、
+# GitHub（仓库页 OG 标签，去掉模板化的「Contribute to ...」尾巴）、
+# 网易云音乐（歌曲/歌单页 OG 标签，去掉营销尾巴）、
+# 新浪新闻（news.sina.cn / k.sina.cn 文章页 OG 标签，过滤默认占位图与站点通用 OG）。
+# 其它外链不做卡片，直接返回失败让前端保持原链接，避免任意抓站拖慢界面。
 # 结果存 meta 表，成功缓存 7 天、失败缓存 1 小时，避免反复抓同一条。
-_LP_PREFIX = "linkprev4:"   # v4：desc 保留 [表情] 占位符原样，旧缓存（v1 删表情/v2 图片/v3 去括号）不再命中
+_LP_PREFIX = "linkprev8:"   # v8：新增新浪新闻链接预览（v7 及以前缓存不再命中）
 _LP_TTL_OK = 7 * 24 * 3600
 _LP_TTL_BAD = 3600
 _LP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -1031,25 +1044,46 @@ def _lp_weibo(bid):
             "url": f"https://weibo.com/{uid}/{bid}", "kind": "weibo"}
 
 
-def _lp_meta(html, *names):
+def _lp_meta(doc, *names):
+    """逐个 <meta> 标签解析属性，避免跨标签 .*? 在大页面上灾难性回溯。"""
+    found = {}
+    for m in re.finditer(r"<meta\b[^>]*>", doc[:200000], re.I):
+        tag = m.group(0)
+        k = re.search(r"\b(?:property|name)\s*=\s*([\"'])(.*?)\1", tag, re.I)
+        if not k:
+            continue
+        v = re.search(r"\bcontent\s*=\s*([\"'])(.*?)\1", tag, re.I | re.S)
+        if v:
+            found[k.group(2).strip().lower()] = html_mod.unescape(v.group(2)).strip()
     for n in names:
-        q = re.escape(n)
-        m = re.search(r'<meta[^>]+(?:property|name)=["\']' + q
-                      + r'["\'][^>]*content=["\'](.*?)["\']', html, re.I | re.S)
-        if not m:
-            m = re.search(r'<meta[^>]+content=["\'](.*?)["\'][^>]+(?:property|name)=["\']'
-                          + q + r'["\']', html, re.I | re.S)
-        if m:
-            return html_mod.unescape(m.group(1)).strip()
+        val = found.get(n.lower())
+        if val:
+            return val
     return ""
 
 
-def _lp_og(url):
+def _lp_og(url, referer="", limit=600000):
+    """抓网页 OG / Twitter Card 标签。流式读取并限量，避免微信文章动辄数 MB 拖慢界面。"""
     import requests
-    s = requests.Session()
-    s.headers.update({"User-Agent": _LP_UA})
-    r = s.get(url, timeout=15, allow_redirects=True)
-    doc = r.text[:400000]
+    headers = {"User-Agent": _LP_UA}
+    if referer:
+        headers["Referer"] = referer
+    with requests.get(url, headers=headers, timeout=(8, 12),
+                      allow_redirects=True, stream=True) as r:
+        chunks, total = [], 0
+        for chunk in r.iter_content(65536):
+            chunks.append(chunk)
+            total += len(chunk)
+            if total >= limit:
+                break
+        final_url = r.url or url
+        enc = r.encoding or "utf-8"
+    if enc.lower() == "iso-8859-1":
+        enc = "utf-8"
+    try:
+        doc = b"".join(chunks).decode(enc, "ignore")
+    except LookupError:
+        doc = b"".join(chunks).decode("utf-8", "ignore")
     title = _lp_meta(doc, "og:title", "twitter:title")
     if not title:
         m = re.search(r"<title[^>]*>(.*?)</title>", doc, re.I | re.S)
@@ -1058,32 +1092,105 @@ def _lp_og(url):
     desc = re.sub(r"\s+", " ", html_mod.unescape(desc)).strip()[:120]
     image = _lp_meta(doc, "og:image", "twitter:image")
     if image and not image.startswith(("http://", "https://")):
-        image = urljoin(r.url, image)
+        image = urljoin(final_url, image)
+    author = _lp_meta(doc, "og:article:author")
+    return {"title": title, "desc": desc, "image": image, "author": author,
+            "url": final_url, "kind": "og"}
+
+
+def _lp_bilibili(url):
+    """B站视频/专栏页：OG 标签齐全（标题、简介、封面），封面在 hdslb.com 需带 Referer。"""
+    data = _lp_og(url, referer="https://www.bilibili.com/")
+    title = re.sub(r"[_｜|]?\s*哔哩哔哩_bilibili\s*$", "", data["title"]).strip()
+    return {"title": title, "desc": data["desc"][:90], "image": data["image"],
+            "url": data["url"], "kind": "bilibili"}
+
+
+def _lp_wechat(url):
+    """微信公众号文章：og:title / og:image 有，og:description 常为空，退回 og:article:author。"""
+    data = _lp_og(url, referer="https://mp.weixin.qq.com/")
+    desc = data["desc"] or ("作者：" + data["author"] if data["author"] else "")
+    return {"title": data["title"], "desc": desc[:90], "image": data["image"],
+            "url": data["url"], "kind": "wechat"}
+
+
+def _lp_github(url):
+    """GitHub 仓库页：OG 标题形如「GitHub - owner/repo: 描述」，摘要带模板尾巴，都清理掉。"""
+    data = _lp_og(url, referer="https://github.com/")
+    title = re.sub(r"^GitHub\s*-\s*", "", data["title"]).strip()
+    desc = re.sub(r"\s*\.?\s*Contribute to .*? development by creating an account on GitHub\.?\s*$",
+                  "", data["desc"]).strip()
+    return {"title": title, "desc": desc[:90], "image": data["image"],
+            "url": data["url"], "kind": "github"}
+
+
+def _lp_netease(url):
+    """网易云音乐歌曲/歌单页：y.music.163.com 的标题摘要带营销尾巴，music.163.com 更干净。
+
+    hash 路由（music.163.com/#/song?id=...）和部分页面服务端只返回站点通用 OG，
+    这种没有具体内容的卡片不如降级成纯链接。
+    """
+    data = _lp_og(url, referer="https://music.163.com/")
+    if data["title"] == "网易云音乐" and data["desc"].startswith("网易云音乐是一款"):
+        raise ValueError("generic netease og")
+    title = re.sub(r"\s*-\s*(?:单曲|专辑|歌单|歌手|MV)\s*-\s*网易云音乐\s*$", "", data["title"]).strip()
+    title = re.sub(r"\s*-\s*网易云音乐\s*$", "", title).strip()
+    desc = re.sub(r"，(?:《[^》]*》下载|[^，]*下载).*$", "", data["desc"]).strip()
+    image = data["image"].replace("http://", "https://", 1) if data["image"] else ""
+    return {"title": title, "desc": desc[:90], "image": image,
+            "url": data["url"], "kind": "netease"}
+
+
+def _lp_sina_news(url):
+    """新浪新闻文章页（news.sina.cn / k.sina.cn 等）：OG 标题、摘要、封面齐全。
+
+    部分文章的 og:image 是站点通用 320X320 占位图，过滤掉以免卡片出现灰 logo；
+    首页/频道页的站点通用 OG 没有具体内容，降级成纯链接。
+    """
+    data = _lp_og(url, referer="https://news.sina.cn/")
+    title = re.sub(r"[_｜|]\s*新浪(?:新闻|网)(?:_手机新浪网)?\s*$", "", data["title"]).strip()
+    desc = data["desc"][:90]
+    if ("新浪新闻_手机新浪网" in data["title"]
+            or desc.startswith(("手机新浪网新闻中心", "新浪网新闻中心"))):
+        raise ValueError("generic sina news og")
+    image = data["image"]
+    if "/default/" in image or "320X320.png" in image:
+        image = ""
     return {"title": title, "desc": desc, "image": image,
-            "url": r.url or url, "kind": "og"}
+            "url": data["url"], "kind": "sina_news"}
 
 
 def _lp_expand(url):
-    """t.cn 短链 → 长链：不展开就没法判断是不是微博、也拿不到 bid。
+    """短链 → 长链：t.cn（微博）、b23.tv（B站）。不展开就没法判断归属、也拿不到 bid。
 
-    匿名访问会被导到 passport.weibo.com/visitor/visitor?...&url=<真实长链>；
+    微博匿名访问会被导到 passport.weibo.com/visitor/visitor?...&url=<真实长链>，
     所以既用登录态客户端跟随跳转，也从 visitor 的 url 参数里把真链抠出来。
     """
-    if not re.match(r"^https?://t\.cn/", url, re.I):
-        return url
-    try:
-        r = _api_client().s.get(url, headers={"User-Agent": _LP_UA}, timeout=12,
-                                allow_redirects=True, stream=True)
-        final = r.url or url
-        r.close()
-        if "passport.weibo.com/visitor" in final:
-            qs = parse_qs(urlparse(final).query)
-            real = (qs.get("url") or qs.get("u") or [""])[0]
-            if real:
-                return real
-        return final
-    except Exception:
-        return url
+    if re.match(r"^https?://t\.cn/", url, re.I):
+        try:
+            r = _api_client().s.get(url, headers={"User-Agent": _LP_UA}, timeout=12,
+                                    allow_redirects=True, stream=True)
+            final = r.url or url
+            r.close()
+            if "passport.weibo.com/visitor" in final:
+                qs = parse_qs(urlparse(final).query)
+                real = (qs.get("url") or qs.get("u") or [""])[0]
+                if real:
+                    return real
+            return final
+        except Exception:
+            return url
+    if re.match(r"^https?://b23\.tv/", url, re.I):
+        import requests
+        try:
+            r = requests.get(url, headers={"User-Agent": _LP_UA}, timeout=(8, 12),
+                             allow_redirects=True, stream=True)
+            final = r.url or url
+            r.close()
+            return final
+        except Exception:
+            return url
+    return url
 
 
 def _lp_fetch(url):
@@ -1096,11 +1203,25 @@ def _lp_fetch(url):
             return data
     try:
         expanded = _lp_expand(url)
-        bid = _lp_bid(expanded)
-        if not bid:
-            # 非微博链接不再抓 og: 网页标签（会卡住界面），保持原纯链接
-            raise ValueError("not a weibo link")
-        data = _lp_weibo(bid)
+        host = (urlparse(expanded).hostname or "").lower()
+        if host.endswith("weibo.com") or host.endswith("weibo.cn"):
+            bid = _lp_bid(expanded)
+            if not bid:
+                raise ValueError("no weibo bid")
+            data = _lp_weibo(bid)
+        elif host == "mp.weixin.qq.com":
+            data = _lp_wechat(expanded)
+        elif host == "bilibili.com" or host.endswith(".bilibili.com"):
+            data = _lp_bilibili(expanded)
+        elif host in ("github.com", "www.github.com"):
+            data = _lp_github(expanded)
+        elif host in ("music.163.com", "y.music.163.com"):
+            data = _lp_netease(expanded)
+        elif host.endswith(".sina.cn"):
+            data = _lp_sina_news(expanded)
+        else:
+            # 其它站点保持纯文本链接，避免任意外链抓取拖慢界面
+            raise ValueError("unsupported link: " + host)
         if not (data.get("title") or data.get("desc") or data.get("image")):
             raise ValueError("empty preview")
         data["ok"] = True
@@ -1175,6 +1296,42 @@ def attach_link_previews(msgs):
         data = cached.get("data") or {}
         if data.get("title") or data.get("desc") or data.get("image"):
             msgs[i]["link_prev"] = data
+    return msgs
+
+
+def attach_img_ratios(msgs):
+    """给图片消息就地附上缓存里的真实高宽比（字段 img_ratio，高/宽）。
+
+    前端拿它预置占位框尺寸，图片加载前后气泡大小不变（不跳动）。
+    只读本地 media 表；还没加载过的图没有该字段，前端用默认占位。
+    """
+    pairs = []
+    for m in msgs:
+        if isinstance(m, dict) and m.get("media_type") == 1 and m.get("fids"):
+            f = _first_fid(m["fids"])
+            if f:
+                pairs.append((m, f))
+    if not pairs:
+        return msgs
+    uniq = list(set(f for _, f in pairs))
+    rmap = {}
+    conn = get_conn()
+    try:
+        # 分批查，避免一页消息太多时触到 SQLite 的绑定参数上限
+        for i in range(0, len(uniq), 400):
+            chunk = uniq[i:i + 400]
+            rows = conn.execute(
+                "SELECT fid, ratio FROM media WHERE fid IN (%s)"
+                % ",".join("?" * len(chunk)), chunk).fetchall()
+            for r in rows:
+                if r["ratio"]:
+                    rmap[str(r["fid"])] = r["ratio"]
+    finally:
+        conn.close()
+    for m, f in pairs:
+        r = rmap.get(f)
+        if r:
+            m["img_ratio"] = r
     return msgs
 
 
@@ -1254,6 +1411,73 @@ def set_clipboard_text(text: str) -> bool:
             k32.GlobalFree(h)          # 失败时句柄还归我们
             return False
         return True                    # 成功后内存归系统，不能自己 Free
+    finally:
+        u32.CloseClipboard()
+
+
+def set_clipboard_image(path) -> bool:
+    """把图片写进系统剪贴板（Windows，CF_DIB）。右键「复制图片」用。
+
+    与 set_clipboard_text 同理走本地进程；用 Pillow 解码转成 BMP 再去掉
+    BITMAPFILEHEADER（剪贴板只认 DIB）。没装 Pillow / 非 Windows 返回 False，
+    前端会退回 Canvas + navigator.clipboard 兜底。
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import io
+        from PIL import Image
+    except Exception:
+        return False
+    try:
+        im = Image.open(path)
+        im.load()
+        if im.mode in ("RGBA", "LA", "P"):
+            rgba = im.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[-1])   # 透明底铺白，避免剪贴板里发黑
+            im = bg
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, "BMP")
+        dib = buf.getvalue()[14:]
+    except Exception:
+        return False
+    if not dib:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    CF_DIB = 8
+    GMEM_MOVEABLE = 0x0002
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = ctypes.c_void_p
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalLock.argtypes = [ctypes.c_void_p]
+    k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    k32.GlobalFree.argtypes = [ctypes.c_void_p]
+    u32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    u32.SetClipboardData.restype = ctypes.c_void_p
+    u32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+    if not u32.OpenClipboard(None):
+        return False
+    try:
+        u32.EmptyClipboard()
+        h = k32.GlobalAlloc(GMEM_MOVEABLE, len(dib))
+        if not h:
+            return False
+        p = k32.GlobalLock(h)
+        if not p:
+            k32.GlobalFree(h)
+            return False
+        ctypes.memmove(p, dib, len(dib))
+        k32.GlobalUnlock(h)
+        if not u32.SetClipboardData(CF_DIB, h):
+            k32.GlobalFree(h)
+            return False
+        return True
     finally:
         u32.CloseClipboard()
 
@@ -1808,17 +2032,35 @@ class Handler(BaseHTTPRequestHandler):
     IMG_CTYPE = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
                  "webp": "image/webp", "gif": "image/gif"}
 
-    def _link_thumb(self, url):
-        """链接预览卡片的微博配图：后端下载缓存后返回本地文件。
+    THUMB_HOSTS = ("sinaimg.cn", "hdslb.com", "mmbiz.qpic.cn", "qpic.cn",
+                   "opengraph.githubassets.com", "music.126.net")
 
-        微博图片 CDN 有防盗链，WebView 从 127.0.0.1 页面请求 sinaimg 直链会
-        自动带本机 referer，被判盗链返回 403，前端 onerror 只能降级成链接图标。
-        这里复用动画表情那套直链图缓存（media.ensure_remote_url），由后端用登录态
-        客户端下载，前端再走本地地址，彻底绕开防盗链；只允许 sinaimg 域名。
+    @staticmethod
+    def _thumb_referer(host):
+        if host.endswith("hdslb.com"):
+            return "https://www.bilibili.com/"
+        if host.endswith(("mmbiz.qpic.cn", "qpic.cn")):
+            return "https://mp.weixin.qq.com/"
+        if host.endswith("opengraph.githubassets.com"):
+            return "https://github.com/"
+        if host.endswith("music.126.net"):
+            return "https://music.163.com/"
+        if host.endswith("sinaimg.cn"):
+            return "https://news.sina.cn/"
+        return media.UA_REFERER
+
+    def _link_thumb(self, url):
+        """链接预览卡片的封面图：后端下载缓存后返回本地文件。
+
+        各站图片 CDN 有防盗链，WebView 从 127.0.0.1 页面请求直链会自动带本机
+        referer 被拒，前端 onerror 只能降级成链接图标。这里复用直链图缓存
+        （media.ensure_remote_url），由后端按站点补 Referer 下载，前端走本地地址；
+        只允许微博 / B站 / 微信 / GitHub / 网易云 / 新浪新闻的图片域名。
         """
         url = (url or "").strip()
         host = (urlparse(url).hostname or "").lower()
-        if not url.startswith(("http://", "https://")) or not host.endswith("sinaimg.cn"):
+        if (not url.startswith(("http://", "https://"))
+                or not any(host.endswith(s) for s in self.THUMB_HOSTS)):
             self._json({"error": "invalid image url"}, 400)
             return
         key = "lp_" + hashlib.md5(url.encode("utf-8")).hexdigest()
@@ -1826,7 +2068,9 @@ class Handler(BaseHTTPRequestHandler):
             conn = get_conn()
             try:
                 with _media_lock:
-                    info = media.ensure_remote_url(_media_client(), conn, url, key)
+                    info = media.ensure_remote_url(
+                        _media_client(), conn, url, key,
+                        referer=self._thumb_referer(host))
             finally:
                 conn.close()
             self._serve_file(Path(info["path"]),
@@ -2049,6 +2293,95 @@ class Handler(BaseHTTPRequestHandler):
             return media_url
         return str(fids[0]) if fids else None
 
+    def _image_source(self, conn, gid, mid):
+        """图片（media_type 1）/ 动画表情（15）消息 → (本地原图路径, ext)。
+
+        fid 缺失先单条向接口补；原图没缓存就走 msget 下载。找不到抛 MediaError。
+        """
+        row = conn.execute(
+            "SELECT fids, media_type, media_url FROM messages "
+            "WHERE group_id=? AND msg_key=?", (gid, mid)).fetchone()
+        if not row:
+            raise media.MediaError("消息不存在")
+        if row["media_type"] == 15:
+            url = row["media_url"] or self._resolve_media(conn, gid, mid)
+            if not url:
+                raise media.MediaError("无法获取表情图片")
+            key = url.split("?")[0].rstrip("/").split("/")[-1] or str(mid)
+            with _media_lock:
+                info = media.ensure_remote_url(_media_client(), conn, url, key)
+            return info["path"], (info.get("ext") or "gif")
+        fid = _first_fid(row["fids"])
+        if not fid:
+            self._resolve_media(conn, gid, mid)
+            row = conn.execute(
+                "SELECT fids FROM messages WHERE group_id=? AND msg_key=?",
+                (gid, mid)).fetchone()
+            fid = _first_fid(row["fids"]) if row else None
+        if not fid or not str(fid).isdigit():
+            raise media.MediaError("无法获取图片（fid 缺失，可能太旧或已清理）")
+        with _media_lock:
+            info = media.ensure_original(_media_client(), conn, fid, gid=gid or None)
+        return info["path"], info["ext"]
+
+    def _save_image(self, gid, mid):
+        """图片/表情消息：把原图保存到数据目录 file 文件夹（与文件消息同一处）。
+
+        气泡右键「保存图片」和大图浮层「保存」共用；重名自动加 (1)、(2)。
+        """
+        gid, mid = str(gid or "").strip(), str(mid or "").strip()
+        if not gid or not mid:
+            self._json({"error": "缺少会话 id 或消息 mid"}, 400)
+            return
+        conn = get_conn()
+        try:
+            row = conn.execute(
+                "SELECT time_str FROM messages WHERE group_id=? AND msg_key=?",
+                (gid, mid)).fetchone()
+            if not row:
+                self._json({"error": "消息不存在"}, 404)
+                return
+            path, ext = self._image_source(conn, gid, mid)
+            ext = (ext or "jpg").lower()
+            stamp = re.sub(r"\D", "", row["time_str"] or "")[:14]
+            base = f"图片_{stamp}" if len(stamp) >= 8 else f"图片_{mid}"
+            from paths import data_dir
+            downloads = data_dir() / "file"
+            downloads.mkdir(parents=True, exist_ok=True)
+            dest = downloads / f"{base}.{ext}"
+            i = 1
+            while dest.exists():
+                dest = downloads / f"{base} ({i}).{ext}"
+                i += 1
+            shutil.copyfile(path, dest)
+            self._json({"ok": True, "path": str(dest), "name": dest.name,
+                        "size": dest.stat().st_size})
+        except media.MediaError as e:
+            self._json({"error": str(e)}, 404)
+        except FileNotFoundError:
+            self._json({"error": "缓存文件丢失"}, 404)
+        finally:
+            conn.close()
+
+    def _copy_image(self, gid, mid):
+        """图片/表情消息：把图片写进系统剪贴板（右键「复制图片」用）。"""
+        gid, mid = str(gid or "").strip(), str(mid or "").strip()
+        if not gid or not mid:
+            self._json({"ok": False, "error": "缺少会话 id 或消息 mid"}, 400)
+            return
+        conn = get_conn()
+        try:
+            path, _ext = self._image_source(conn, gid, mid)
+            ok = set_clipboard_image(path)
+            self._json({"ok": bool(ok)} if ok else
+                       {"ok": False, "error": "图片写入剪贴板失败"})
+        except media.MediaError as e:
+            self._json({"ok": False, "error": str(e)}, 404)
+        except FileNotFoundError:
+            self._json({"ok": False, "error": "缓存文件丢失"}, 404)
+        finally:
+            conn.close()
+
     def _save_file(self, gid, mid):
         """文件消息（media_type 5）：下载缓存后复制到数据目录 file 文件夹
         （与 media 同级，即 data/file/）。
@@ -2209,6 +2542,16 @@ class Handler(BaseHTTPRequestHandler):
             one = lambda k, d=None: (qs.get(k, [d])[0] if qs.get(k) else d)
             self._save_file(one("gid"), one("mid"))
             return
+        if path == "/api/save_image":
+            qs = parse_qs(parsed.query)
+            one = lambda k, d=None: (qs.get(k, [d])[0] if qs.get(k) else d)
+            self._save_image(one("gid"), one("mid"))
+            return
+        if path == "/api/clipboard_image":
+            qs = parse_qs(parsed.query)
+            one = lambda k, d=None: (qs.get(k, [d])[0] if qs.get(k) else d)
+            self._copy_image(one("gid"), one("mid"))
+            return
         if path == "/api/open_folder":
             qs = parse_qs(parsed.query)
             one = lambda k, d=None: (qs.get(k, [d])[0] if qs.get(k) else d)
@@ -2338,6 +2681,7 @@ class Handler(BaseHTTPRequestHandler):
                     # 纯链接消息带上已缓存的预览：前端首帧直接渲染成卡片，
                     # 不再经历「先文字→异步替换」那一下肉眼可见的变化。
                     attach_link_previews(out)
+                    attach_img_ratios(out)
                     gid = one("group_id", "")
                     if gid:
                         rev = revoked_mids(conn, gid)
@@ -2407,6 +2751,14 @@ class Handler(BaseHTTPRequestHandler):
             ai_agent.clear_history()
             self._json({"ok": True})
             return
+        m = re.fullmatch(r"/api/ai/history/([A-Za-z0-9_-]+)", parsed.path)
+        if m:
+            if not self._same_origin():
+                self._json({"ok": False, "error": "非法来源"}, 403)
+                return
+            ai_agent.delete_history(m.group(1))
+            self._json({"ok": True})
+            return
         self._json({"ok": False, "error": "not found"}, 404)
 
     def do_POST(self):
@@ -2430,6 +2782,14 @@ class Handler(BaseHTTPRequestHandler):
             elif p == "/api/ai/ask":
                 run_id, cancel = ai_agent.start_run()
                 self._sse_start()
+                if not run_id:
+                    # 已有未收尾的 run：直接拒绝，避免后台叠加请求打满 RPM
+                    err = {"code": "BUSY",
+                           "message": "已有分析任务正在运行或收尾，请稍候再试（避免请求叠加触发限流）"}
+                    self.wfile.write(
+                        (f"event: error\ndata: {json.dumps(err, ensure_ascii=False)}\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                    return
                 conn = get_conn()
                 try:
                     for ev in ai_agent.ask(conn, body.get("question"),

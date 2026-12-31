@@ -65,6 +65,7 @@ SYSTEM_PROMPT = """你是「微博聊天」客户端内置的聊天记录分析�
    一律写在 <日报> 外面（前面或后面）按普通文字输出，不要写进 <日报>，也不要放进卡片。
    卡片行固定为「HH:MM | 发送者 | 内容 [编号]」：同一话题内按时间从早到晚排序；
    时间与发送者必须取自该 [编号] 对应的真实消息，编号只能来自工具返回的真实 [编号]；
+   卡片数量不得超过真实编号数量，宁可少写卡片，也不要编造编号或消息内容；
    没有真实编号支撑的概括放进卡片外的概览文字，不要放进卡片。
 """
 
@@ -144,9 +145,12 @@ def clear_config():
 
 
 def start_run():
-    run_id = uuid.uuid4().hex[:12]
-    ev = threading.Event()
+    """开始一次分析；已有未收尾的 run 时返回 (None, None)，禁止后台叠加请求。"""
     with _LOCK:
+        if _RUNS:
+            return None, None
+        run_id = uuid.uuid4().hex[:12]
+        ev = threading.Event()
         _RUNS[run_id] = ev
     return run_id, ev
 
@@ -206,6 +210,122 @@ def _context_prompt(conn, group_id, selected_date=None, local_count=None):
     return "\n".join(lines)
 
 
+_CARD_LINE_RE = re.compile(r"^(\d{1,2}:\d{2})(?::\d{2})?\s*\|\s*([^|]+?)\s*\|\s*(.+)$")
+_CITE_NUM_RE = re.compile(r"\[(\d+)\]")
+
+
+def _find_real_row(conn, group_id, selected_date, hm, sender):
+    """按「分钟 + 发送者」在真实消息里定位一条，用于给卡片补可点击引用。"""
+    if not group_id or not hm or not sender:
+        return None
+    try:
+        date.fromisoformat(selected_date or "")
+    except ValueError:
+        selected_date = ""
+    name_expr = store.display_name_sql(conn)
+    sql = (f"SELECT m.group_id, m.msg_key, m.time_str, m.content, m.sender_id, "
+           f"{name_expr} AS display_name {store.MSG_FROM} "
+           f"WHERE {store.NOT_SYS_SQL} AND m.group_id = ? "
+           f"AND substr(m.time_str, 12, 5) = ?")
+    params = [str(group_id), hm]
+    if selected_date:
+        sql += " AND m.time_str LIKE ?"
+        params.append(selected_date + "%")
+    sql += " ORDER BY CAST(m.msg_key AS INTEGER) ASC LIMIT 50"
+    rows = conn.execute(sql, params).fetchall()
+    matched = [r for r in rows if (r["display_name"] or "") == sender]
+    if not matched:
+        return None
+    r = matched[0]
+    groups = ai_tools._valid_groups(conn)
+    return {
+        "n": 0,
+        "mid": str(r["msg_key"]),
+        "group_id": str(r["group_id"]),
+        "group_name": groups.get(str(r["group_id"]), "未知群"),
+        "time": r["time_str"] or "",
+        "sender": r["display_name"] or "未知成员",
+        "text": ai_tools._clean_text(r["content"]),
+    }
+
+
+def _ground_answer(conn, answer, citations, group_id, selected_date):
+    """校验回答中的 [编号] 与日报卡片：
+    - 卡片编号无映射，但能按时间+发送者定位到真实消息 → 补一条真实可点击引用；
+    - 卡片编号无映射且找不到真实消息 → 剔除该张编造卡片；
+    - 正文里残留的无映射 [编号] 一并去掉，保证每个 [编号] 都能点击跳转。
+    """
+    if not answer:
+        return answer, citations
+    result = list(citations)
+    by_n = {c["n"]: c for c in result}
+
+    def set_cite(n, c):
+        c = dict(c)
+        c["n"] = n
+        by_n[n] = c
+        for i, old in enumerate(result):
+            if old["n"] == n:
+                result[i] = c
+                return
+        result.append(c)
+
+    out = []
+    for line in answer.split("\n"):
+        m = _CARD_LINE_RE.match(line.strip())
+        if m:
+            hm, sender, body = m.group(1), m.group(2).strip(), m.group(3)
+            nums = [int(x.group(1)) for x in _CITE_NUM_RE.finditer(body)]
+            unknown = [n for n in nums if n not in by_n]
+            if unknown:
+                known_ok = any(
+                    by_n[n]["time"][11:16] == hm and by_n[n]["sender"] == sender
+                    for n in nums if n not in unknown)
+                row = None if known_ok else _find_real_row(
+                    conn, group_id, selected_date, hm, sender)
+                if row is not None:
+                    for n in unknown:
+                        set_cite(n, row)
+                elif not known_ok:
+                    # 时间与发送者都对不上任何真实消息，属于编造卡片，剔除
+                    continue
+        out.append(line)
+    answer = "\n".join(out)
+    answer = _CITE_NUM_RE.sub(
+        lambda m: m.group(0) if int(m.group(1)) in by_n else "", answer)
+    return answer, result
+
+
+def _renumber_answer(answer, citations):
+    """按回答中 [编号] 首次出现的顺序，把实际用到的引用重排为连续的 [1]..[k]。
+
+    summarize_range 预先按全量代表消息分配编号，模型按需挑选卡片时会留下跳号；
+    这里只保留真正用到的映射并按出现顺序重编号，正文与 citations 同步，保证
+    最终展示的卡片编号连续且每个 [编号] 都能点回对应原消息。
+    """
+    if not answer or not citations:
+        return answer, citations
+    by_n = {int(c["n"]): c for c in citations}
+    order, seen = [], set()
+    for m in _CITE_NUM_RE.finditer(answer):
+        n = int(m.group(1))
+        if n in by_n and n not in seen:
+            seen.add(n)
+            order.append(n)
+    if not order:
+        return answer, []
+    remap = {old: i + 1 for i, old in enumerate(order)}
+    new_answer = _CITE_NUM_RE.sub(
+        lambda m: f"[{remap[int(m.group(1))]}]" if int(m.group(1)) in remap else "",
+        answer)
+    new_cites = []
+    for old in order:
+        c = dict(by_n[old])
+        c["n"] = remap[old]
+        new_cites.append(c)
+    return new_answer, new_cites
+
+
 def _save_turns(conn, question, answer, citations, scope, tool_log):
     now = time.time()
     sid = uuid.uuid4().hex[:16]
@@ -241,6 +361,16 @@ def get_history(limit=30):
                 "turns": [dict(t) for t in turns],
             })
         return out
+    finally:
+        conn.close()
+
+
+def delete_history(session_id):
+    conn = store.get_conn()
+    try:
+        conn.execute("DELETE FROM ai_turns WHERE session_id=?", (session_id,))
+        conn.execute("DELETE FROM ai_sessions WHERE id=?", (session_id,))
+        conn.commit()
     finally:
         conn.close()
 
@@ -302,13 +432,25 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
     usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     usage_ok = False
     nudged = False
+    zero_tool_nudged = False
     try:
         yield {"event": "status", "data": {"run_id": run_id, "text": "正在分析提问…"}}
         for _step in range(int(cfg["max_steps"])):
             if cancel.is_set():
                 raise ai_llm.LLMError("CANCELLED")
-            msg = ai_llm.chat_once(cfg, messages, tools=ai_tools.TOOL_DEFS,
-                                   usage_out=usage_total)
+            # 首轮强制调用工具，避免模型跳过读取直接按模板编造日报；
+            # 服务商不接受 required 时报错文案不统一，400 一律退回 auto，由下方零证据拦截兜底。
+            choice = "required" if _step == 0 else "auto"
+            try:
+                msg = ai_llm.chat_once(cfg, messages, tools=ai_tools.TOOL_DEFS,
+                                       timeout=120, usage_out=usage_total, cancel=cancel,
+                                       tool_choice=choice)
+            except ai_llm.LLMError as e:
+                if choice == "required" and e.code == "API_ERROR":
+                    msg = ai_llm.chat_once(cfg, messages, tools=ai_tools.TOOL_DEFS,
+                                           timeout=120, usage_out=usage_total, cancel=cancel)
+                else:
+                    raise
             if any(usage_total.values()):
                 usage_ok = True
             reason = _msg_reasoning(msg)
@@ -316,6 +458,19 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
                 yield {"event": "reasoning", "data": {"text": reason}}
             calls = msg.get("tool_calls") or []
             if not calls:
+                # 一次工具都没调过：提醒一次，仍不调则直接报错，绝不把编造内容当回答
+                if not collector.citations and not tool_log:
+                    if not zero_tool_nudged:
+                        zero_tool_nudged = True
+                        messages.append(_history_msg(msg))
+                        messages.append({"role": "user", "content":
+                            "你还没有调用任何工具读取本地聊天记录。请立即调用 "
+                            "query_messages / search_messages / summarize_range / message_stats "
+                            "之一读取真实数据；严禁凭空编造消息、人名、时间或 [编号] 引用。"})
+                        continue
+                    yield {"event": "error", "data": {
+                        "code": "NO_TOOL", "message": ai_llm.MESSAGES["NO_TOOL"]}}
+                    return
                 # 只做了条数统计、一条消息正文都没读时，不让模型拿纯数字草草收尾
                 if (not nudged and not collector.citations and tool_log
                         and any(t["name"] == "message_stats" for t in tool_log)):
@@ -345,12 +500,17 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
                     args = {}
                 try:
                     result = ai_tools.run_tool(conn, name, args, collector, cfg,
-                                               usage_out=usage_total)
+                                               usage_out=usage_total, cancel=cancel)
                     if any(usage_total.values()):
                         usage_ok = True
                     tool_log.append({"name": name, "args": args, "count": len(collector.citations)})
                     yield {"event": "tool", "data": {
                         "name": name, "summary": result.split("\n", 1)[0][:100]}}
+                except ai_llm.LLMError as le:
+                    # 取消或服务限流不能被降级成工具结果继续跑，直接结束本轮
+                    if le.code in ("CANCELLED", "RATE_LIMIT"):
+                        raise
+                    result = f"工具调用失败：{le.message}"
                 except Exception as te:
                     result = f"工具调用失败：{te}"
                 messages.append({"role": "tool",
@@ -373,7 +533,7 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
                            "来自消息原文的事实性结论用 [编号] 标注来源，并写明覆盖范围"
                            "（共多少条、覆盖了多少条），不要再调用工具。",
             })
-            for ev in ai_llm.chat_stream(cfg, messages, cancel=cancel):
+            for ev in ai_llm.chat_stream(cfg, messages, cancel=cancel, timeout=120):
                 if ev["type"] == "delta":
                     final_chunks.append(ev["text"])
                     yield {"event": "delta", "data": {"text": ev["text"]}}
@@ -385,14 +545,18 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
         yield {"event": "done", "data": {
             "run_id": run_id, "usage": usage_total if usage_ok else None}}
         if not cancel.is_set():
-            yield {"event": "citations", "data": {"map": collector.citations}}
+            answer, citations = _ground_answer(
+                conn, "".join(final_chunks), collector.citations,
+                group_id or "", selected_date or "")
+            answer, citations = _renumber_answer(answer, citations)
+            yield {"event": "citations", "data": {"map": citations, "text": answer}}
             try:
-                _save_turns(conn, question, "".join(final_chunks),
-                            collector.citations, group_id or "", tool_log)
+                _save_turns(conn, question, answer, citations, group_id or "", tool_log)
             except Exception:
                 pass
     except ai_llm.LLMError as e:
-        yield {"event": "error", "data": {"code": e.code, "message": e.message}}
+        yield {"event": "error", "data": {"code": e.code, "message": e.message,
+                                          "detail": e.detail}}
     except Exception:
         err = ai_llm.LLMError("API_ERROR")
         yield {"event": "error", "data": {"code": err.code, "message": err.message}}

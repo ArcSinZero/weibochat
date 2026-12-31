@@ -75,6 +75,7 @@ MESSAGES = {
     "BAD_CONFIG": "AI 配置不完整，请到设置里填写 API Key 与服务地址",
     "API_ERROR": "模型服务返回错误",
     "CANCELLED": "已停止本次分析",
+    "NO_TOOL": "模型未调用工具读取聊天记录，无法基于真实数据回答",
 }
 
 
@@ -199,8 +200,11 @@ def add_usage(acc, raw):
     return True
 
 
-def chat_once(cfg, messages, tools=None, timeout=60, usage_out=None):
+def chat_once(cfg, messages, tools=None, timeout=60, usage_out=None, cancel=None,
+              tool_choice="auto"):
     """工具规划轮：非流式，返回 assistant message dict；用量累加进 usage_out。"""
+    if cancel is not None and cancel.is_set():
+        raise LLMError("CANCELLED")
     payload = {
         "model": cfg["model"],
         "messages": messages,
@@ -210,12 +214,15 @@ def chat_once(cfg, messages, tools=None, timeout=60, usage_out=None):
     }
     if tools:
         payload["tools"] = tools
-        payload["tool_choice"] = "auto"
+        payload["tool_choice"] = tool_choice or "auto"
     think = _thinking_params(cfg)
     payload.update(think)
     if think.get("enable_thinking"):
         timeout = max(timeout, 120)
     resp = _request(cfg, payload, stream=False, timeout=timeout)
+    if cancel is not None and cancel.is_set():
+        resp.close()
+        raise LLMError("CANCELLED")
     if resp.status_code >= 400:
         raise _error_from_response(resp)
     try:
@@ -246,6 +253,9 @@ def chat_stream(cfg, messages, cancel=None, timeout=60):
     # 硅基流动的 text/event-stream 不带 charset，requests 默认按 ISO-8859-1
     # 解码，会把 UTF-8 中文变成「å¤§å®¶」这类乱码；这里强制按 UTF-8 读。
     resp.encoding = "utf-8"
+    if cancel is not None and cancel.is_set():
+        resp.close()
+        raise LLMError("CANCELLED")
     if resp.status_code >= 400:
         err = _error_from_response(resp)
         low = (err.detail or "").lower()
@@ -255,6 +265,10 @@ def chat_stream(cfg, messages, cancel=None, timeout=60):
             resp.close()
             payload.pop("stream_options", None)
             resp = _request(cfg, payload, stream=True, timeout=timeout)
+            resp.encoding = "utf-8"
+            if cancel is not None and cancel.is_set():
+                resp.close()
+                raise LLMError("CANCELLED")
         else:
             raise err
     if resp.status_code >= 400:

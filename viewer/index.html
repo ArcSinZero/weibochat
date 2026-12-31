@@ -97,7 +97,7 @@
   .ai-hbtn:hover { color: var(--accent); }
   .ai-hbtn.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
   .ai-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
-             display: flex; flex-direction: column; gap: 10px; }
+             display: flex; flex-direction: column; gap: 10px; position: relative; }
   /* 禁止子项被 flex 压缩：思考框有 overflow:hidden，默认 min-height:0 会被压成 2px 点不到 */
   .ai-body > * { flex-shrink: 0; }
   .ai-msg { font-size: 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
@@ -120,6 +120,8 @@
   .ai-thinking.open .ai-thinking-body { display: block; }
   .ai-thinking-reason { color: var(--text); opacity: .82; margin-top: 4px; }
   .ai-usage { font-size: 11px; color: var(--muted); align-self: flex-start; }
+  .ai-error-detail { font-size: 11px; color: var(--muted); margin-top: 4px;
+                     line-height: 1.5; word-break: break-word; }
   .ai-error { font-size: 12px; color: var(--accent); background: var(--accent-soft);
               padding: 7px 10px; border-radius: 8px; }
   .ai-cite { display: inline-block; font-size: 11px; padding: 0 5px; margin: 0 1px;
@@ -154,6 +156,31 @@
   .ai-privacy { font-size: 12px; color: var(--muted); line-height: 1.8; padding: 10px;
                 background: var(--soft-bg); border-radius: 8px; }
   .ai-privacy button { margin-top: 8px; }
+  /* 聊天助手历史对话：覆盖在 ai-body 上，不干扰当前问答流 */
+  .ai-history { position: absolute; inset: 0; z-index: 3; display: none;
+                flex-direction: column; background: var(--panel); overflow: hidden; }
+  .ai-history.open { display: flex; }
+  .ai-hist-bar { flex-shrink: 0; display: flex; align-items: center; gap: 6px;
+                 padding: 0 12px 8px; border-bottom: 1px solid var(--border); }
+  .ai-hist-bar-title { font-size: 12.5px; font-weight: 600; color: var(--text);
+                       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ai-hist-bar .ai-spacer { flex: 1; }
+  .ai-hist-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px;
+                  display: flex; flex-direction: column; gap: 7px; }
+  .ai-hist-item { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+                  background: var(--bg); cursor: pointer; transition: border-color .15s; }
+  .ai-hist-item:hover { border-color: var(--accent); }
+  .ai-hist-title { font-size: 12.5px; font-weight: 600; color: var(--text);
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ai-hist-meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .ai-hist-preview { font-size: 11.5px; color: var(--muted); line-height: 1.5;
+                     margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2;
+                     -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+  .ai-hist-empty { font-size: 12px; color: var(--muted); text-align: center;
+                   padding: 30px 12px; line-height: 1.8; }
+  .ai-hist-detail { flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
+                    display: flex; flex-direction: column; gap: 10px; }
+  .ai-hist-detail .ai-msg.bot { font-size: 12.5px; }
   /* 发送栏与中间聊天区 .composer 同为 45px（1px 线 + 7px×2 内边距 + 30px 控件） */
   .ai-foot { flex-shrink: 0; border-top: 1px solid var(--border); padding: 7px 12px; }
   .ai-input-row { display: flex; gap: 6px; align-items: flex-end; }
@@ -561,10 +588,10 @@
      窄气泡里「引用」或短作者名就不会被悬浮箭头压住；正文行仍用满宽。 */
   .quote.lv0 > .q-head { padding-right: 1em; }
   /* 跳转箭头：指北针样式（实心上三角+短方杆），浅灰、悬浮右上角、不占布局宽度。
-     作者名那行现在是 20px 行高（引用框 padding-top 4px），17px 的箭头 top 取
-     4 + (20-17)/2 = 5.5px 与作者名垂直居中（绝对定位以 padding 盒为基准） */
-  .quote .q-arrow { position: absolute; top: 5.5px; right: 2px;
-                    width: 17px; height: 17px;
+     作者名那行现在是 20px 行高（引用框 padding-top 4px），18px 的箭头容器 top 取
+     4 + (20-18)/2 = 5px 与作者名垂直居中（绝对定位以 padding 盒为基准） */
+  .quote .q-arrow { position: absolute; top: 5px; right: 2px;
+                    width: 18px; height: 18px;
                     display: flex; align-items: center; justify-content: center;
                     color: var(--arrow);
                     transition: color .15s ease, transform .15s ease; }
@@ -603,8 +630,9 @@
   /* 跟在内层卡片后面的作者名：卡片底→作者名的距离原本比「作者名→本层正文」窄约 4px
      （实测 45px vs 49px），补上 4px 让两处视觉间距一致。源头层作者名前面没有卡片，不受影响。 */
   .quote > .quote + .q-head.tg-last { margin-top: 4px; }
-  .quote .q-head.tg-last .q-arrow { position: static; width: 15px; height: 15px; margin-left: auto; }
-  .quote .q-head.tg-last .q-arrow svg { width: 15px; height: 15px; }
+  /* 与「回到引用前的位置」角标 .qback-arrow 同尺寸：18px 容器 / 17px 箭头 */
+  .quote .q-head.tg-last .q-arrow { position: static; width: 18px; height: 18px; margin-left: auto; }
+  .quote .q-head.tg-last .q-arrow svg { width: 17px; height: 17px; }
   /* —— 链式引用：不缩进的纵向时间线（源头在上、直接引用在下） —— */
   .q-chain { margin: 2px 0 3px; }
   .q-chain-list { border-left: 3px solid var(--quote-bar-3); margin-left: 5px; padding-left: 12px; }
@@ -615,10 +643,12 @@
      背景是「从链线到气泡最右」的通栏矩形，不是独立小卡片：
      节点用负 margin-left 把左缘推到链线处（list 的 border-left），再用等宽 padding-left
      把文字推回原位，这样背景横向铺满整行、文字位置不变；上下只留 2px、无层间距。
+     右侧 padding 取 8px，与卡片式 .quote 的 padding-right 一致，被引文字与溯源箭头
+     的最右边距和卡片式对齐（背景仍通栏铺到气泡最右，只是内容往里收 8px）。
      整段背景右侧两角 5px 圆角、左侧贴链线保持直角：
      只给首层右上、末层右下，中间层保持直角，避免每层各自圆角产生割裂缝隙；
      只有一层时右侧两角圆、左侧两角直角。 */
-  .q-chain-node { position: relative; margin-left: -15px; padding: 2px 0 2px 15px;
+  .q-chain-node { position: relative; margin-left: -15px; padding: 2px 8px 2px 15px;
                   background: var(--quote-bg);
                   font-size: 14px; color: var(--quote-text); line-height: 20px; }
   .q-chain-node:first-child { border-radius: 0 5px 0 0; }
@@ -644,14 +674,15 @@
                       white-space: pre-wrap; word-break: break-word; }
   .q-chain-node.cur { cursor: pointer; }
   .q-chain-node.cur:hover .dot { transform: scale(1.2); }
-  /* 溯源箭头位置与大小与卡片式（.quote .q-head.tg-last .q-arrow）统一：
-     用户名行做成 flex，箭头用 margin-left:auto 推到行末，15px。 */
+  /* 溯源箭头位置与大小与卡片式（.quote .q-head.tg-last .q-arrow）及
+     .qback-arrow 统一：用户名行做成 flex，箭头用 margin-left:auto 推到行末，
+     18px 容器 / 17px 箭头。 */
   .q-chain-node .q-head { display: flex; align-items: center; gap: 4px; }
   .q-chain-node .q-arrow { position: static; display: flex; align-items: center; justify-content: center;
-                           width: 15px; height: 15px; margin-left: auto; color: var(--arrow);
+                           width: 18px; height: 18px; margin-left: auto; color: var(--arrow);
                            transition: color .15s ease, transform .15s ease; }
   .q-chain-node.cur:hover .q-arrow { color: var(--arrow-hover); transform: translateY(-1px); }
-  .q-chain-node .q-arrow svg { width: 15px; height: 15px; }
+  .q-chain-node .q-arrow svg { width: 17px; height: 17px; }
   /* 图片 */
   /* 图片：只给上限（宽 300 / 高 340），宽高都 auto —— 小图原尺寸显示、绝不放大，
      大图等比缩到上限内。气泡本身跟着图片收缩，但最低不低于「一行文字」的气泡高度
@@ -664,8 +695,36 @@
   .chat-img { display: block; width: auto; height: auto;
               max-width: 300px; max-height: 340px; object-fit: contain;
               border-radius: 6px; cursor: zoom-in; background: var(--img-bg); }
+  /* 图片占位框：已知宽高比（服务端 media.ratio / 图片加载完成后回填）时按比例
+     预占位（width 由 300×340 上限反推、aspect-ratio 由 --iar 高宽比撑开），
+     加载前就是最终尺寸，气泡不会先塌再撑、滚动位置也不跳。加载中显示底色+转圈，
+     失败显示重试。 */
+  .img-wrap { position: relative; display: flex; align-items: center; justify-content: center;
+              max-width: 300px; max-height: 340px; border-radius: 6px; overflow: hidden;
+              background: var(--img-bg); cursor: zoom-in; }
+  .img-wrap.has-ratio { width: min(300px, calc(340px / var(--iar)));
+                        aspect-ratio: 1 / var(--iar); }
+  .img-wrap .chat-img { display: block; width: auto; height: auto;
+                        max-width: 300px; max-height: 340px; object-fit: contain;
+                        border-radius: 0; background: transparent; }
+  .img-wrap.has-ratio .chat-img { width: 100%; height: 100%; max-width: none; max-height: none; }
+  .img-wrap.loading::after { content: ''; position: absolute; left: 50%; top: 50%;
+                             width: 22px; height: 22px; margin: -11px 0 0 -11px;
+                             border: 2.5px solid var(--border); border-top-color: var(--accent);
+                             border-radius: 50%; animation: spin .8s linear infinite;
+                             pointer-events: none; }
+  .img-wrap.loading.has-ratio .chat-img { opacity: 0; }
+  .img-wrap.failed { width: auto; aspect-ratio: auto; min-width: 150px; min-height: 56px;
+                     cursor: default; background: var(--img-bg-2); }
+  .img-wrap.failed .chat-img { display: none; }
+  .img-wrap.failed .img-fail { padding: 16px 20px; background: transparent; }
+  .img-wrap .img-fail button { margin-left: 4px; padding: 1px 8px; font-size: 12px;
+                               border: 1px solid var(--border); border-radius: 5px;
+                               background: var(--panel); color: var(--accent); cursor: pointer; }
+  .img-wrap .img-fail button:hover { border-color: var(--accent); }
   /* 合并组里气泡宽度被统一成了固定值（可能比图片本身窄），图片要能跟着缩，
      否则图片的 min-content 会把气泡顶回图片宽度，和组里其它气泡对不齐 */
+  .msg-row.grp-unified .img-wrap { max-width: 100%; }
   .msg-row.grp-unified .chat-img { max-width: 100%; }
   .msg-row .bubble.has-img { display: flex; align-items: center; justify-content: center;
                              min-height: 30px; }
@@ -750,7 +809,8 @@
   .emo-grid img { width: 100%; aspect-ratio: 1; object-fit: contain; padding: 3px;
                   border-radius: 6px; cursor: pointer; }
   .emo-grid img:hover { background: var(--bg); }
-  .lb-video { max-width: 92vw; max-height: 92vh; border-radius: 6px; margin: auto; }
+  .lb-video { max-width: 92vw; max-height: 92vh; border-radius: 6px; margin: auto;
+              position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
   /* 系统提示居中 */
   .sysline { text-align: center; margin: 10px 0; }
   .sysline span { font-size: 11.5px; color: var(--muted); background: var(--sys-bg);
@@ -767,16 +827,46 @@
                   margin-right: 6px; vertical-align: 1px; }
 
   /* 大图浮层。
-     居中用 img 的 margin:auto 而不是 align-items/justify-content：flex 的 center
-     遇到比容器高的子元素会把顶部顶到看不见的地方（滚动也回不去顶部），
-     auto 外边距在放不下时会自动收成 0，超长图就能从顶端开始滚。 */
-  .lightbox { position: fixed; inset: 0; background: rgba(12, 16, 20, .88); z-index: 200;
-              display: none; overflow: auto; cursor: zoom-out; }
-  .lightbox.show { display: flex; }
-  .lightbox img { margin: auto; max-width: 92vw; max-height: 92vh; border-radius: 4px;
-                  box-shadow: 0 12px 40px rgba(0, 0, 0, .45); }
-  /* 超长图（高宽比 > 2.2）：压进一屏就只剩一条，改成按宽度铺满、上下滚动看全 */
-  .lightbox img.tall { max-height: none; max-width: min(92vw, 880px); }
+     结构：.lb-stage 是全屏滚动容器（上下留出顶栏/底栏的 padding），.lb-frame 按图片
+     当前显示尺寸定宽高、margin:auto 居中（放不下时 auto 收成 0，超长图从顶端开始滚）；
+     图片绝对定位居中，缩放/旋转只改 frame 与 img 的尺寸，布局尺寸跟得上，滚动条才准。 */
+  .lightbox { position: fixed; inset: 0; background: rgba(12, 16, 20, .9); z-index: 200;
+              display: none; overflow: hidden; cursor: default; }
+  .lightbox.show { display: block; }
+  .lb-stage { position: absolute; inset: 0; overflow: auto; display: flex;
+              padding: 52px 64px 64px; box-sizing: border-box; }
+  .lb-frame { position: relative; margin: auto; flex: none; }
+  .lb-frame img { position: absolute; left: 50%; top: 50%; display: block;
+                  transform-origin: center center; user-select: none; -webkit-user-drag: none;
+                  border-radius: 4px; box-shadow: 0 12px 40px rgba(0, 0, 0, .45); }
+  .lb-frame img.ready { cursor: grab; }
+  .lb-load { position: absolute; inset: 0; display: none; align-items: center;
+             justify-content: center; pointer-events: none; z-index: 3; }
+  .lightbox.loading .lb-load { display: flex; }
+  .lb-spin { width: 34px; height: 34px; border: 3px solid rgba(255, 255, 255, .25);
+             border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+  .lb-top { position: absolute; left: 0; right: 0; top: 0; height: 46px; z-index: 4;
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0 12px 0 16px; box-sizing: border-box; pointer-events: none;
+            background: linear-gradient(rgba(0, 0, 0, .55), rgba(0, 0, 0, 0)); }
+  .lb-top > * { pointer-events: auto; }
+  .lb-info { font-size: 13px; color: rgba(255, 255, 255, .9); max-width: calc(100% - 60px);
+             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lb-x, .lb-bar button, .lb-nav { border: none; color: #fff; cursor: pointer;
+                                   background: rgba(255, 255, 255, .14); font-family: inherit; }
+  .lb-x:hover, .lb-bar button:hover, .lb-nav:hover { background: rgba(255, 255, 255, .28); }
+  .lb-x { width: 32px; height: 32px; border-radius: 50%; font-size: 14px; }
+  .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 4;
+            width: 44px; height: 64px; border-radius: 10px; font-size: 30px; line-height: 1; }
+  .lb-prev { left: 12px; }
+  .lb-next { right: 12px; }
+  .lb-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 4;
+            display: flex; gap: 6px; padding: 6px; border-radius: 10px;
+            background: rgba(20, 26, 32, .78); backdrop-filter: blur(6px); }
+  .lb-bar button { padding: 5px 12px; border-radius: 7px; font-size: 13px; white-space: nowrap; }
+  .lightbox.video .lb-stage, .lightbox.video .lb-top, .lightbox.video .lb-bar,
+  .lightbox.video .lb-nav, .lightbox.video .lb-load { display: none; }
+  body.lb-open { overflow: hidden; }
   .empty { text-align: center; color: var(--muted); margin-top: 80px; }
   mark { background: var(--mark-bg); color: inherit; padding: 0 1px; }
 
@@ -810,7 +900,7 @@
               box-shadow: 0 12px 40px rgba(28, 34, 41, .22); }
   .set-card h2 { font-size: 16px; margin: 0 0 4px; text-align: center; }
   .set-title { font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
-  /* 选项三列紧凑排布：固定列宽靠左，不撑满窗口（用户名3/关闭2/系统提示7 → 3+3+1） */
+  /* 选项三列紧凑排布：固定列宽靠左，不撑满窗口（用户名3/关闭2/系统提示8 → 3+3+2） */
   .set-sysgrid { display: grid; grid-template-columns: repeat(3, 152px); column-gap: 8px; justify-content: start; }
   /* 每行：勾选框 + 名称；悬停整行弹 title 提示（说明这一类具体包含什么文案） */
   .set-row { display: flex; align-items: flex-start; gap: 9px; font-size: 13.5px;
@@ -1293,6 +1383,7 @@ try {
       <span class="ai-spacer"></span>
       <button class="ai-hbtn on" id="aiScopeGroup" onclick="setAiScope('group')">当前群</button>
       <button class="ai-hbtn" id="aiScopeAll" onclick="setAiScope('all')">全部群</button>
+      <button class="ai-hbtn" id="aiHistoryBtn" onclick="toggleAiHistory()" title="查看本机保存的 AI 历史对话">历史<span id="aiHistCount"></span></button>
       <button class="ai-hbtn" onclick="clearAiHistory()" title="清空 AI 对话历史">清空</button>
     </div>
     <div class="ai-body" id="aiBody">
@@ -1302,6 +1393,7 @@ try {
         <button class="ai-hbtn" onclick="acceptAiPrivacy()">我知道了，启用</button>
       </div>
       <div class="ai-status" id="aiIntro">先填好 API Key，再问关于聊天记录的问题。回答中的 [编号] 可点击跳回原消息。</div>
+      <div class="ai-history" id="aiHistoryView"></div>
     </div>
     <div class="ai-quick" id="aiDateBtn" onclick="openAiCal(event)" title="点选日历日期，生成该日群聊日报">
       <span class="ai-quick-label">生成</span>
@@ -1335,7 +1427,23 @@ try {
   </div>
 </div>
 
-<div id="lightbox" class="lightbox" onclick="closeLightbox()"><img id="lightboxImg" alt=""></div>
+<div id="lightbox" class="lightbox" onclick="lbBackdrop(event)">
+  <div id="lbStage" class="lb-stage"><div id="lbFrame" class="lb-frame"><img id="lightboxImg" alt=""></div></div>
+  <div class="lb-load"><span class="lb-spin"></span></div>
+  <div class="lb-top">
+    <span id="lbInfo" class="lb-info"></span>
+    <button type="button" class="lb-x" onclick="closeLightbox(event)" title="关闭 (Esc)">✕</button>
+  </div>
+  <button type="button" id="lbPrev" class="lb-nav lb-prev" onclick="lbNav(-1, event)" title="上一张 (←)">‹</button>
+  <button type="button" id="lbNext" class="lb-nav lb-next" onclick="lbNav(1, event)" title="下一张 (→)">›</button>
+  <div class="lb-bar" onclick="event.stopPropagation()">
+    <button type="button" onclick="lbZoom(-1, event)" title="缩小 (-)">−</button>
+    <button type="button" onclick="lbZoom(1, event)" title="放大 (+)">＋</button>
+    <button type="button" onclick="lbReset(event)" title="还原 (0)">还原</button>
+    <button type="button" onclick="lbRotate(event)" title="旋转 (R)">旋转</button>
+    <button type="button" class="lb-save" onclick="lbSave(event)" title="保存到 file 文件夹 (S)">保存</button>
+  </div>
+</div>
 
 <div id="settingsMask" class="mask" style="display:none" onclick="maybeCloseSettings(event)">
   <div class="set-card" onclick="event.stopPropagation()">
@@ -1353,8 +1461,8 @@ try {
     <div class="set-sysgrid">
       <label class="set-row" title="对方撤回后原内容仍显示（划删除线）；取消勾选则只显示「该消息已撤回」"><input type="checkbox" id="showRecalled" onchange="onRecallToggle(this)">
         <span class="set-name">显示撤回消息内容</span></label>
-      <label class="set-row" title="整条消息只有一个微博链接时，自动展开成标题+摘要+缩略图卡片；关闭则只显示原链接。也可在卡片上右键「仅显示链接」直接关闭"><input type="checkbox" id="linkPreview" onchange="onLinkPreviewToggle(this)">
-        <span class="set-name">显示微博链接预览</span></label>
+      <label class="set-row" title="整条消息只有一个链接时，自动把微博 / bilibili / 微信 / GitHub / 网易云 / 新浪新闻链接展开成标题+摘要+缩略图卡片；关闭则只显示原链接。也可在卡片上右键「仅显示链接」直接关闭"><input type="checkbox" id="linkPreview" onchange="onLinkPreviewToggle(this)">
+        <span class="set-name">显示链接预览卡片</span></label>
     </div>
     <div class="set-title">用户名显示</div>
     <!-- 三选一互斥：与微博网页端一致的同时显示 / 只看群昵称 / 只看微博昵称 -->
@@ -1383,10 +1491,12 @@ try {
         <span class="set-name">入群 / 退群提示</span></label>
       <label class="set-row" title="官方机器人防诈公告"><input type="checkbox" data-sys="fraud" onchange="onSysToggle(this)">
         <span class="set-name">诈骗提示</span></label>
-      <label class="set-row" title="早鸟 / 百灵 / 夜猫"><input type="checkbox" data-sys="badge" onchange="onSysToggle(this)">
+      <label class="set-row" title="早鸟 / 百灵 / 夜猫 / 锦鲤 / 龙王"><input type="checkbox" data-sys="badge" onchange="onSysToggle(this)">
         <span class="set-name">群标识播报</span></label>
       <label class="set-row" title="恭喜 xx 升级至 LV6"><input type="checkbox" data-sys="level" onchange="onSysToggle(this)">
         <span class="set-name">升级信息</span></label>
+      <label class="set-row" title="收到红包消息，请在手机上查看 / xx 成为运气王"><input type="checkbox" data-sys="redpacket" onchange="onSysToggle(this)">
+        <span class="set-name">红包提示</span></label>
       <label class="set-row" title="空降本群、成就解锁、社区规范"><input type="checkbox" data-sys="other" onchange="onSysToggle(this)">
         <span class="set-name">其他官方提示</span></label>
     </div>
@@ -1754,6 +1864,7 @@ async function reconcileGroups() {
       isNearBottom()) {
     maybeLoadNewer(true);
   }
+  invalidateCalCounts();   // 断线重连对齐后，日历计数可能已落后
 }
 
 /* —— 群排序 / 置顶 —— */
@@ -1930,20 +2041,27 @@ function showMsgMenu(row, x, y, onName) {
   // 复制的是「可读的正文」：附件气泡（图片/表情/视频/文件）没有文字可复制，就不给这一项
   const hasAttachment = !!row.querySelector('.chat-img, .chat-sticker, .video-box, .file-card');
   const copyable = hasAttachment ? '' : plainText((QUOTE_MAP.get(String(mid)) || {}).content);
+  const pic = row.querySelector('.chat-img, .chat-sticker');
   let items = '';
+  // 图片/动画表情：右键可直接查看大图、保存原图（到 data/file/）、复制图片到剪贴板
+  if (pic) {
+    items += '<div class="ctx-item" data-act="view-image">查看大图</div>';
+    items += '<div class="ctx-item" data-act="save-image">保存图片</div>';
+    items += '<div class="ctx-item" data-act="copy-image">复制图片</div>';
+  }
   // 右键点用户名：给一条「搜索此用户发言」，等价于在搜索栏按昵称选中该人后搜索
   if (onName) items += '<div class="ctx-item" data-act="search-sender">搜索此用户发言</div>';
   // 搜索结果里右键：给一条「查看前后文」，清掉搜索条件、把这附近的原样上下文载回来
   if (hasFilter()) items += '<div class="ctx-item" data-act="context">查看前后文</div>';
   if (copyable) items += '<div class="ctx-item" data-act="copy">复制</div>';
   items += '<div class="ctx-item" data-act="quote">引用</div>';
+  if (mine && !recalled) items += '<div class="ctx-item" data-act="recall">撤回</div>';
   // 切换引用样式：卡片式 ↔ 链式，与设置面板共用 setQuoteStyle，偏好只存本机
   items += '<div class="ctx-item" data-act="toggle-quote-style">切换引用样式</div>';
   // 文件消息多给一项「打开文件夹」：在系统资源管理器里定位到保存目录
   if (row.querySelector('.file-card')) {
     items += '<div class="ctx-item" data-act="open-folder">打开文件夹</div>';
   }
-  if (mine && !recalled) items += '<div class="ctx-item" data-act="recall">撤回</div>';
   const menu = document.createElement('div');
   menu.className = 'ctxmenu';
   menu.innerHTML = items;
@@ -1960,6 +2078,13 @@ function showMsgMenu(row, x, y, onName) {
     if (!it || it.classList.contains('disabled')) return;
     hideGroupMenu();
     if (it.dataset.act === 'copy') copyMsg(copyable);
+    else if (it.dataset.act === 'view-image') {
+      const im = row.querySelector('.chat-img, .chat-sticker');
+      if (im) openLightbox(im, null);
+    }
+    else if (it.dataset.act === 'save-image') saveImage(row.dataset.gid || currentGroup, mid);
+    else if (it.dataset.act === 'copy-image') copyImage(row.dataset.gid || currentGroup, mid,
+      row.querySelector('.chat-img, .chat-sticker'));
     else if (it.dataset.act === 'quote') startReply(mid);
     else if (it.dataset.act === 'toggle-quote-style') toggleQuoteStyle();
     else if (it.dataset.act === 'recall') recallMsg(mid, row);
@@ -2099,7 +2224,7 @@ async function recallMsg(mid, row) {
   }
 }
 
-/* 系统提示上右键 → 「屏蔽类别名」，分类与设置面板的 7 个开关一一对应。 */
+/* 系统提示上右键 → 「屏蔽类别名」，分类与设置面板的 8 个开关一一对应。 */
 function showSysMenu(x, y, cat) {
   hideGroupMenu();
   const label = SYS_LABELS[cat] || SYS_LABELS.other;
@@ -2125,10 +2250,12 @@ function showSysMenu(x, y, cat) {
    其他区域保持浏览器默认 */
 document.addEventListener('contextmenu', e => {
   if (!e.target.closest) return;
+  const histItem = e.target.closest('#aiHistoryView .ai-hist-item[data-sid]');
+  if (histItem) { e.preventDefault(); showAiHistMenu(histItem.dataset.sid, e.clientX, e.clientY); return; }
   const item = e.target.closest('.group-item');
   // 折叠入口卡片不是会话：右键不弹置顶/折叠菜单（保持浏览器默认）
   if (item && !item.dataset.folder) { e.preventDefault(); showGroupMenu(item, e.clientX, e.clientY); return; }
-  // 系统提示行：右键按类屏蔽（与设置面板的 7 类开关共用同一套逻辑）
+  // 系统提示行：右键按类屏蔽（与设置面板的 8 类开关共用同一套逻辑）
   const row = e.target.closest('#msgs .msg-row');
   const sys = e.target.closest('#msgs .sysline');
   if (sys) {
@@ -2136,10 +2263,10 @@ document.addEventListener('contextmenu', e => {
     showSysMenu(e.clientX, e.clientY, sys.dataset.sys || 'other');
     return;
   }
-  // 链接预览卡片：右键只给「仅显示链接」（与设置里「显示微博链接预览」联动）
+  // 链接预览卡片：复制 / 引用 / 仅显示链接（复制与引用取原消息正文，与气泡右键一致）
   if (e.target.closest('.link-preview')) {
     e.preventDefault();
-    showLinkCardMenu(e.clientX, e.clientY);
+    showLinkCardMenu(e.clientX, e.clientY, row);
     return;
   }
   // 已撤回的消息原文（划删除线那行）：仍只给「不再显示撤回消息」
@@ -2562,10 +2689,26 @@ function clearUnread(gid) {
   if (!gid || gid === FOLDER_GID) return;
   delete unread[gid];
   delete ownerUnread[gid];
+  // groupsCache 是 /api/groups 的旧快照，里面还留着已读前的 unread。
+  // 不清掉的话：折叠入口汇总在 unread 缺项时会回退到这个旧值（总气泡不变），
+  // 而重画左栏时又会把旧值写回 unread（返回上一层再进入，气泡又冒出来）。
+  const c = groupsCache.find(x => String(x.group_id) === String(gid));
+  if (c) { c.unread = 0; c.owner_unread = 0; }
   renderBadges();
   fetch('/api/read', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ group_id: gid })
+  }).then(r => r.json()).then(d => {
+    // 用推进 read_mid 后的权威值校正：/api/read 与本轮的 refreshGroupList /
+    // 推送帧可能乱序，旧未读数会晚于本请求落回 unread，导致气泡复活。
+    if (!d || !d.ok || !d.unread) return;
+    const n = Number(d.unread[gid]) || 0;
+    if (n !== (unread[gid] || 0)) {
+      unread[gid] = n;
+      const cur = groupsCache.find(x => String(x.group_id) === String(gid));
+      if (cur) cur.unread = n;
+      renderBadges();
+    }
   }).catch(() => {});
 }
 
@@ -2851,6 +2994,7 @@ function markRevokedInDom(sysMsg) {
    现在后端补发 kind=recall，这里按 mid 精确找到那条原消息就地标记，不用
    markRevokedInDom 那套「同人最近一条」去猜，避免标错同人的其他消息。 */
 function onPushRecall(d) {
+  if (!currentGroup || d.group_id === currentGroup) invalidateCalCounts();
   if (d.unread) unread = d.unread;
   if (d.owner_unread) ownerUnread = d.owner_unread;
   renderBadges();
@@ -2970,11 +3114,13 @@ function upgradeRow(m) {
   const nr = tmp.firstElementChild;
   if (!nr) return false;
   row.replaceWith(nr);
+  if (nr.querySelector('.link-preview')) breakLinkCardGroup(nr);
   return true;
 }
 
 function onPushMessage(d) {
   const gid = d.group_id;
+  if (!currentGroup || gid === currentGroup) invalidateCalCounts();
   if (d.unread) unread = d.unread;
   else unread[gid] = (unread[gid] || 0) + 1;
   if (d.owner_unread) ownerUnread = d.owner_unread;
@@ -3259,7 +3405,13 @@ function linkCardHtml(d, origUrl) {
     : lpIconSvg();
   const title = d.title || lpHost(url);
   const desc = d.desc || '';
-  const src = d.kind === 'weibo' ? '微博' : lpHost(url);
+  const src = d.kind === 'weibo' ? '微博'
+    : d.kind === 'bilibili' ? 'bilibili'
+    : d.kind === 'wechat' ? '微信'
+    : d.kind === 'github' ? 'GitHub'
+    : d.kind === 'netease' ? '网易云'
+    : d.kind === 'sina_news' ? '新浪'
+    : lpHost(url);
   return `<div class="link-preview" data-url="${esc(url)}" data-orig="${esc(origUrl || url)}" `
     + `onclick="lpCardClick(event, this)">`
     + `<div class="lp-thumb">${thumb}</div><div class="lp-body">`
@@ -3297,6 +3449,36 @@ async function fillLinkCard(row) {
   if (!d || !d.ok || !row.isConnected) return;
   // 与首帧直出共用同一套卡片 HTML，右键/点击/缩略图降级行为一致
   bubble.innerHTML = linkCardHtml(d, origUrl);   // 点击由卡片内联 lpCardClick 处理
+  breakLinkCardGroup(row);                       // 展开成 OG 卡片后，从连发组里拆出来
+}
+
+/* 把一行从 .cont 拆成 .grp-start：恢复头像与发送者名，
+   让 OG 卡片自己和紧跟其后的消息都不再拼进同一个连发大气泡。 */
+function startRowGroup(row) {
+  if (!row.classList.contains('cont')) return;
+  row.classList.remove('cont');
+  row.classList.add('grp-start');
+  const av = row.querySelector('.avatar');
+  if (av) av.classList.remove('ghost');
+  const col = row.querySelector('.col');
+  if (col && !col.querySelector('.name')) {
+    const q = QUOTE_MAP.get(row.getAttribute('data-mid') || '');
+    const name = q ? q.name : '未知成员';
+    const uid = row.getAttribute('data-uid') || '';
+    const div = document.createElement('div');
+    div.className = 'name';
+    div.style.color = colorOf(uid || name);
+    div.textContent = name;
+    col.insertBefore(div, col.firstChild);
+  }
+}
+
+function breakLinkCardGroup(row) {
+  startRowGroup(row);
+  const next = row.nextElementSibling;
+  if (next && next.classList.contains('msg-row') && next.classList.contains('cont')) {
+    startRowGroup(next);
+  }
   requestAnimationFrame(unifyBubbleWidths);
 }
 
@@ -3481,7 +3663,19 @@ function colorOf(key) {
   return AVATAR_COLORS[h % AVATAR_COLORS.length];
 }
 
-function msgMeta(m) {
+/* 这一条会不会首帧直出 OG 预览卡片（与 rowHtml 中的纯链接 + link_prev 判定同源）。
+   带卡片的行不参与气泡连发：既不跟上一条合并，也不让下一条跟它合并。 */
+function isLinkCardMsg(m, kw) {
+  if (!linkPreviewOn || kw || m.recall || (m.revoked && !m.recall)) return false;
+  const hasMedia = !!(m.fids || m.media_url);
+  if (m.media_type === 5 || ([1, 15, 10].includes(m.media_type) && hasMedia)) return false;
+  if (!(m.link_prev && m.link_prev.ok)) return false;
+  const c = String(m.content || '').trim();
+  const hits = c.match(URL_RE) || [];
+  return hits.length === 1 && hits[0] === c;
+}
+
+function msgMeta(m, kw) {
   let dmSys = false;
   if (m.extra && typeof m.extra === 'string' && m.extra.includes('sys_type')) {
     try { dmSys = !!JSON.parse(m.extra).sys_type; } catch (_) {}
@@ -3496,6 +3690,7 @@ function msgMeta(m) {
     quote: !!quoteOf(m),
     // 被后来一条「xxx 撤回了一条消息」覆盖的原消息：内容保留但划删除线
     revoked: !!(m.revoked && !m.recall),
+    linkCard: isLinkCardMsg(m, kw),
   };
 }
 
@@ -3506,9 +3701,10 @@ function msgMeta(m) {
 function sysCategory(m) {
   const c = m.content || '';
   if (m.type === 344 || /撤回了一条消息|撤回了一条成员消息/.test(c)) return 'recall';
+  if (/收到红包消息|运气王/.test(c)) return 'redpacket';               // 收到红包 / 运气王播报
   if (/谨防诈骗|诈骗|反诈/.test(c)) return 'fraud';                    // 官方机器人防诈公告
   if (/升级至|升级到|升级为|等级提升|LV\s*\d/i.test(c)) return 'level';  // 恭喜 xx 升级至 LV6
-  if (/标识/.test(c)) return 'badge';                                 // 早鸟/百灵/夜猫等群标识播报
+  if (/标识/.test(c)) return 'badge';                                 // 早鸟/百灵/夜猫/锦鲤/龙王等群标识播报
   if (m.type === 322 || /加入了群|加入群聊|入群/.test(c)) return 'join'; // xxx 加入了群 / 同意入群
   if (/新微博/.test(c)) return 'newpost';                             // 我发布了新微博，快来围观
   return 'other';                                                    // 空降本群 / 成就解锁 / 社区规范
@@ -3517,11 +3713,12 @@ function sysCategory(m) {
 let hiddenSys = new Set();
 try { hiddenSys = new Set(JSON.parse(localStorage.getItem('wb_sys_hide') || '[]')); } catch (e) {}
 
-/* 7 类系统提示的显示名，与设置面板里 data-sys 的 7 个复选框一一对应；
+/* 8 类系统提示的显示名，与设置面板里 data-sys 的 8 个复选框一一对应；
    会话区右键「屏蔽此类提示」直接复用它，避免两处文案漂移。 */
 const SYS_LABELS = {
   newpost: '新微博提示', recall: '撤回提示', join: '入群 / 退群提示',
-  fraud: '诈骗提示', badge: '群标识播报', level: '升级信息', other: '其他官方提示'
+  fraud: '诈骗提示', badge: '群标识播报', level: '升级信息',
+  redpacket: '红包提示', other: '其他官方提示'
 };
 
 /* 是否显示「已接收但对方已撤回」的原内容（默认显示；用户改过就记住） */
@@ -3573,14 +3770,24 @@ function onLinkPreviewToggle(cb) {
   }
 }
 
-/* 链接预览卡片上右键 → 「仅显示链接」。
-   点了等价于去设置里取消勾选「显示微博链接预览」：复选框、localStorage、当前列表三处一起同步
-   （与已撤回消息右键「不再显示撤回消息」同一套路）。 */
-function showLinkCardMenu(x, y) {
+/* 链接预览卡片上右键 → 复制 / 引用 / 撤回（仅自己未撤回的消息）/ 「仅显示链接」。
+   复制与引用都取原消息正文（QUOTE_MAP），撤回走 recallMsg，与气泡右键完全同行为；
+   「仅显示链接」等价于去设置里取消勾选「显示链接预览卡片」：复选框、localStorage、
+   当前列表三处一起同步（与已撤回消息右键「不再显示撤回消息」同一套路）。 */
+function showLinkCardMenu(x, y, row) {
   hideGroupMenu();
+  const mid = row && row.dataset.mid ? String(row.dataset.mid) : '';
+  const info = QUOTE_MAP.get(mid);
+  const copyable = info ? plainText(info.content) : '';
+  const mine = !!(row && row.classList.contains('mine') && !row.classList.contains('recalled'));
+  let items = '';
+  if (copyable) items += '<div class="ctx-item" data-act="copy">复制</div>';
+  if (info) items += '<div class="ctx-item" data-act="quote">引用</div>';
+  if (mine && mid) items += '<div class="ctx-item" data-act="recall">撤回</div>';
+  items += '<div class="ctx-item" data-act="only-link">仅显示链接</div>';
   const menu = document.createElement('div');
   menu.className = 'ctxmenu';
-  menu.innerHTML = '<div class="ctx-item" data-act="only-link">仅显示链接</div>';
+  menu.innerHTML = items;
   menu.style.visibility = 'hidden';
   document.body.appendChild(menu);
   const mr = menu.getBoundingClientRect();       // 先量尺寸再定位，避免超出窗口
@@ -3589,9 +3796,13 @@ function showLinkCardMenu(x, y) {
   menu.style.visibility = '';
   menu.addEventListener('click', ev => {
     ev.stopPropagation();
-    if (!ev.target.closest('.ctx-item')) return;
+    const it = ev.target.closest('.ctx-item');
+    if (!it) return;
     hideGroupMenu();
-    hideLinkPreviews();
+    if (it.dataset.act === 'copy') copyMsg(copyable);
+    else if (it.dataset.act === 'quote') startReply(mid);
+    else if (it.dataset.act === 'recall') recallMsg(mid, row);
+    else hideLinkPreviews();
   });
 }
 
@@ -3715,7 +3926,8 @@ function isCont(prev, cur) {
   if (prev.revoked || cur.revoked) return false;   // 撤回的内容单独成块
   if (prev.uid !== cur.uid || prev.mine !== cur.mine) return false;
   if (prev.day !== cur.day) return false;
-  if (prev.quote || cur.quote) return false;       // 中间有引用，打断分组
+  if (cur.quote) return false;                     // 引用回复另起一块、不接上一条，但允许后续同人消息连发
+  if (prev.linkCard || cur.linkCard) return false; // OG 链接卡片单独成块，不参与连发
   return Math.abs(cur.ts - prev.ts) <= 600;        // 间隔超 10 分钟另起一组
 }
 
@@ -3742,7 +3954,7 @@ function quoteBlock(q, kw, depth) {
   const isOuter = depth === 0;
   const arrow = isOuter
     ? '<span class="q-arrow">'
-      + '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="none">'
+      + '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" stroke="none">'
       + '<path d="M12 2 L21.5 12.5 L2.5 12.5 Z M8.5 12.5 h7 v7 h-7 Z"/></svg></span>' : '';
   const head = `<div class="q-head tg-last">${label}${arrow}</div>`;
   let mid;
@@ -3782,7 +3994,7 @@ function quoteChain(q, kw) {
     const cls = 'q-chain-node' + (n.newest ? ' cur' : '');
     const arrow = n.newest
       ? '<span class="q-arrow">'
-        + '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="none">'
+        + '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" stroke="none">'
         + '<path d="M12 2 L21.5 12.5 L2.5 12.5 Z M8.5 12.5 h7 v7 h-7 Z"/></svg></span>' : '';
     // 用户名行包成 q-head（flex），箭头靠 margin-left:auto 推到行末——与卡片式同款
     return `<div class="${cls}"${click}${dim}><span class="dot"></span>`
@@ -3889,15 +4101,28 @@ function rowHtml(m, meta, cont, kw) {
     inner += highlight(q.body, kw);
   } else if (m.media_type === 1 && hasMedia) {
     const gid = m.group_id || currentGroup || '';
-    const src = `/api/media?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(m.msg_key)}&r=${MEDIA_REV}`;
-    inner = `<img class="chat-img" loading="lazy" src="${src}" alt="图片" `
-      + `onclick="openLightbox(this.src + '&kind=orig', event, this.src)" onerror="imgFail(this)" onload="onChatImg()">`;
+    const q = `gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(m.msg_key)}`;
+    const src = `/api/media?${q}&r=${MEDIA_REV}`;
+    const full = `/api/media?${q}&kind=orig&r=${MEDIA_REV}`;
+    // 服务端下发了缓存过的高宽比就按真实比例预占位；没有（首次加载）先用 4:3 骨架，
+    // 图片 onload 后（imgDone）再回填真实比例，避免从 0 高度撑开那一下跳动
+    const r0 = Number(m.img_ratio);
+    const okRatio = r0 && isFinite(r0) && r0 > 0.05 && r0 < 20;
+    const wrapCls = 'img-wrap has-ratio ' + (okRatio ? '' : 'skeleton ') + 'loading';
+    const iar = okRatio ? r0 : 0.75;
+    inner = `<span class="${wrapCls}" style="--iar:${iar}" data-gid="${esc(gid)}"`
+      + ` data-mid="${esc(m.msg_key)}" data-full="${esc(full)}" data-owner="${esc(name)}"`
+      + ` data-time="${esc(m.time_str || '')}" onclick="openLightbox(this, event)">`
+      + `<img class="chat-img" loading="lazy" src="${src}" data-src="${src}" alt="图片"`
+      + ` onload="imgDone(this)" onerror="imgFail(this)"></span>`;
   } else if (m.media_type === 15 && hasMedia) {
     // 动画表情：内容就是 "[动画表情]"，真正的图在服务端按需解析
     const gid = m.group_id || currentGroup || '';
     const src = `/api/media?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(m.msg_key)}&kind=sticker&r=${MEDIA_REV}`;
-    inner = `<img class="chat-sticker" loading="lazy" src="${src}" alt="动画表情" `
-      + `onclick="openLightbox(this.src + '&kind=orig', event, this.src)" onerror="stickerFail(this)" onload="onChatImg()">`;
+    inner = `<img class="chat-sticker" loading="lazy" src="${src}" data-src="${src}"`
+      + ` data-gid="${esc(gid)}" data-mid="${esc(m.msg_key)}" data-full="${esc(src)}"`
+      + ` data-owner="${esc(name)}" data-time="${esc(m.time_str || '')}" alt="动画表情"`
+      + ` onclick="openLightbox(this, event)" onerror="stickerFail(this)" onload="onChatImg(this)">`;
   } else if (m.media_type === 10 && hasMedia) {
     // 视频：封面图 + 播放键，点开在浮层里播放原文件
     const gid = m.group_id || currentGroup || '';
@@ -4021,7 +4246,7 @@ function render(msgs, kw, mode) {
       html += `<div class="day-divider"><span>${esc(day)}</span></div>`;
       lastDay = day;
     }
-    const meta = msgMeta(m);
+    const meta = msgMeta(m, kw);
     if (meta.special) {
       html += `<div class="sysline" data-mid="${esc(m.msg_key)}" data-sys="${sysCategory(m)}"><span>${highlight(m.content, kw)}</span></div>`;
       prevMeta = meta;
@@ -4043,16 +4268,16 @@ function render(msgs, kw, mode) {
       // tailMeta 只记最后一条「非系统提示」消息：系统提示会强制打断分组
       // （isCont 里 special 直接 false），若停在它上面，后续 SSE 追加的同人
       // 消息首条会被迫另起一组，即使它们本来应该连成一组。
-      const lastNormal = [...shown].reverse().find(m => !msgMeta(m).special);
-      tailMeta = lastNormal ? msgMeta(lastNormal) : null;
-      if (!headMeta) headMeta = msgMeta(shown[0]);
+      const lastNormal = [...shown].reverse().find(m => !msgMeta(m, kw).special);
+      tailMeta = lastNormal ? msgMeta(lastNormal, kw) : null;
+      if (!headMeta) headMeta = msgMeta(shown[0], kw);
     }
   } else {
     box.insertAdjacentHTML('beforeend', html);
     box.scrollTop = box.scrollHeight;   // 打开群 / 新搜索：直接看到最新
-    headMeta = shown.length ? msgMeta(shown[0]) : null;
-    const lastNormal = [...shown].reverse().find(m => !msgMeta(m).special);
-    tailMeta = lastNormal ? msgMeta(lastNormal) : null;
+    headMeta = shown.length ? msgMeta(shown[0], kw) : null;
+    const lastNormal = [...shown].reverse().find(m => !msgMeta(m, kw).special);
+    tailMeta = lastNormal ? msgMeta(lastNormal, kw) : null;
   }
   unifyBubbleWidths();
   restoreQuoteBack();   // 「回到原来的位置」角标一直挂着，目标气泡重新渲染出来就补回去
@@ -4112,6 +4337,20 @@ function availBubbleWidth(row) {
 function onChatImg() {
   // 图片加载完成后真实宽度才确定，重算一次（多张图连发时会触发多次，代价可忽略）
   requestAnimationFrame(unifyBubbleWidths);
+}
+
+/* 图片加载完成：移除加载态；若是无比例骨架占位（skeleton），用真实宽高比回填 --iar，
+   之后再渲染就能一次到位不跳动。 */
+function imgDone(img) {
+  const w = img.closest ? img.closest('.img-wrap') : null;
+  if (w) {
+    w.classList.remove('loading', 'failed');
+    if (w.classList.contains('skeleton') && img.naturalWidth && img.naturalHeight) {
+      w.classList.remove('skeleton');
+      w.style.setProperty('--iar', (img.naturalHeight / img.naturalWidth).toFixed(4));
+    }
+  }
+  onChatImg();
 }
 
 let _rsTimer = null;
@@ -4434,42 +4673,201 @@ async function serverJump(el, host) {
   }
 }
 
-/* 点开大图。
-   src 给的是「原图」地址（服务端 kind=orig，走 msget 取整张）：
-   微博的 600px 缩略图会把长宽比夹进 5:12~12:5 后中心裁剪，超宽横条和超长截图
-   在气泡里看到的都只是一截，点开必须换整图。
-   fallback 是气泡里那张缩略图：原图取不到（老消息没 fid 等）就退回去，别开个白板。 */
-function openLightbox(src, ev, fallback) {
+/* —— 大图浮层 ——
+   点气泡图打开整张原图（服务端 kind=orig，走 msget 取整张；气泡里可能是不裁剪的
+   等比缩小版，浮层里始终是原图）。支持：左右切换（按钮 / ←→）、缩放（按钮 /
+   Ctrl+滚轮 / +/-）、旋转（R）、还原（0）、拖拽平移（按住图片拖）、保存（S）、
+   Esc 或点空白处关闭。 */
+const LB = { list: [], idx: -1, zoom: 1, rot: 0, nw: 0, nh: 0, baseW: 0, baseH: 0, seq: 0 };
+
+function lbEntryFrom(img) {
+  const wrap = img.closest ? img.closest('.img-wrap') : null;
+  const d = (wrap ? wrap.dataset : img.dataset) || {};
+  const gid = d.gid || currentGroup || '';
+  const mid = d.mid || ((img.closest('.msg-row') || {}).dataset || {}).mid || '';
+  const thumb = img.src;
+  return {
+    full: d.full || (thumb + (thumb.includes('?') ? '&' : '?') + 'kind=orig'),
+    thumb, gid, mid,
+    owner: d.owner || '',
+    time: d.time || '',
+  };
+}
+
+function openLightbox(el, ev) {
   if (ev) ev.stopPropagation();
-  stopLbVideo();
-  const img = $('lightboxImg');
-  img.className = '';
+  let list = [], idx = 0;
+  if (el && el.nodeType === 1) {
+    // 点的是 .img-wrap 占位框时取里面的 <img> 来定位列表
+    const img = (el.matches && el.matches('.img-wrap') && el.querySelector('.chat-img')) || el;
+    const imgs = Array.from(document.querySelectorAll('#msgs .img-wrap .chat-img, #msgs .chat-sticker'));
+    idx = imgs.indexOf(img);
+    if (idx >= 0) list = imgs.map(lbEntryFrom);
+    else { list = [lbEntryFrom(img)]; idx = 0; }
+  } else {
+    // 兼容旧调用：直接给图片地址
+    const s = String(el || '');
+    list = [{ full: s, thumb: s, gid: '', mid: '', owner: '', time: '' }];
+    idx = 0;
+  }
+  if (!list.length) return;
+  closeLightbox();
+  LB.list = list;
+  LB.idx = idx;
+  const lb = $('lightbox');
+  lb.classList.add('show');
+  document.body.classList.add('lb-open');
+  lbLoadAt(idx);
+}
+
+/* 加载第 i 张：先亮转圈，原图加载完再按尺寸排版；原图失败回退到气泡图 */
+function lbLoadAt(i) {
+  const lb = $('lightbox'), img = $('lightboxImg'), frame = $('lbFrame');
+  const e = LB.list[i];
+  if (!e) return;
+  LB.idx = i;
+  LB.zoom = 1; LB.rot = 0; LB.nw = 0; LB.nh = 0;
+  LB.seq += 1;
+  const seq = LB.seq;
+  lb.classList.add('loading');
+  lb.classList.remove('failed');
+  img.classList.remove('ready');
+  img.style.width = '0px'; img.style.height = '0px';
+  frame.style.width = '0px'; frame.style.height = '0px';
+  $('lbStage').scrollTop = 0;
+  $('lbStage').scrollLeft = 0;
+  const multi = LB.list.length > 1;
+  $('lbPrev').style.display = multi ? '' : 'none';
+  $('lbNext').style.display = multi ? '' : 'none';
+  $('lbInfo').textContent = multi ? `${i + 1} / ${LB.list.length}` : '';
   img.onload = () => {
-    if (img.naturalWidth) {
-      // 超长图不压进一屏（那样只剩一条），按宽度铺满、上下滚动看全
-      img.classList.toggle('tall', img.naturalHeight / img.naturalWidth > 2.2);
-    }
+    if (seq !== LB.seq) return;
+    LB.nw = img.naturalWidth || 0;
+    LB.nh = img.naturalHeight || 0;
+    lb.classList.remove('loading');
+    img.classList.add('ready');
+    lbApply();
   };
   img.onerror = () => {
-    if (fallback && img.getAttribute('src') !== fallback) {
-      img.src = fallback;
-    } else {
-      img.onerror = null;
-    }
+    if (seq !== LB.seq) return;
+    if (img.src !== e.thumb && e.thumb) { img.src = e.thumb; return; }  // 原图失败退回气泡图
+    img.onerror = null;
+    lb.classList.remove('loading');
+    lb.classList.add('failed');
+    $('lbInfo').textContent = '图片加载失败';
   };
-  img.style.display = '';
-  img.src = src;
-  $('lightbox').classList.add('show');
-  $('lightbox').scrollTop = 0;
+  img.src = e.full || e.thumb;
+  // 预取相邻两张，切换更快
+  if (multi) {
+    [i - 1, i + 1].forEach(k => {
+      const n = LB.list[(k + LB.list.length) % LB.list.length];
+      if (n) { const pre = new Image(); pre.src = n.full || n.thumb; }
+    });
+  }
+}
+
+/* 按当前缩放/旋转算出显示尺寸与居中排版（frame 撑开布局尺寸，滚动条才准） */
+function lbApply() {
+  const img = $('lightboxImg'), frame = $('lbFrame'), stage = $('lbStage');
+  if (!LB.nw || !LB.nh) return;
+  const availW = Math.max(80, stage.clientWidth - 128);
+  const availH = Math.max(80, stage.clientHeight - 116);
+  const tall = LB.nh / LB.nw > 2.2;
+  let bw, bh;
+  if (tall) {
+    // 超长图不压进一屏（那样只剩一条）：按宽度铺满、上下滚动看全
+    bw = Math.min(availW, 880);
+    bh = bw * LB.nh / LB.nw;
+  } else {
+    const s = Math.min(availW / LB.nw, availH / LB.nh, 1);   // 小图 1:1 显示，不放大
+    bw = Math.max(1, LB.nw * s);
+    bh = Math.max(1, LB.nh * s);
+  }
+  LB.baseW = bw; LB.baseH = bh;
+  const w = bw * LB.zoom, h = bh * LB.zoom;
+  const swap = LB.rot % 180 !== 0;
+  frame.style.width = (swap ? h : w) + 'px';
+  frame.style.height = (swap ? w : h) + 'px';
+  img.style.width = w + 'px';
+  img.style.height = h + 'px';
+  img.style.transform = `translate(-50%, -50%) rotate(${LB.rot}deg)`;
+  lbUpdateInfo();
+}
+
+function lbUpdateInfo() {
+  const e = LB.list[LB.idx] || {};
+  $('lbInfo').textContent = '';
+  const bits = [];
+  if (LB.list.length > 1) bits.push(`${LB.idx + 1} / ${LB.list.length}`);
+  if (e.owner) bits.push(e.owner);
+  if (e.time) bits.push(e.time);
+  if (LB.nw && LB.nh) {
+    let sz = `${LB.nw}×${LB.nh}`;
+    if (Math.abs(LB.zoom - 1) > 0.01) sz += ` · ${Math.round(LB.zoom * 100)}%`;
+    if (LB.rot) sz += ` · 旋转${LB.rot}°`;
+    bits.push(sz);
+  }
+  $('lbInfo').textContent = bits.join('  ·  ');
+  const sv = document.querySelector('#lightbox .lb-save');
+  if (sv) sv.style.display = (e.gid && e.mid) ? '' : 'none';
+}
+
+function lbNav(dir, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (LB.list.length < 2) return;
+  const n = LB.list.length;
+  lbLoadAt((LB.idx + dir + n) % n);
+}
+
+function lbZoom(dir, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!LB.nw) return;
+  const st = $('lbStage');
+  // 记下视口中心在内容里的相对位置，缩放后仍停在原来那块
+  const px = st.scrollWidth ? (st.scrollLeft + st.clientWidth / 2) / st.scrollWidth : .5;
+  const py = st.scrollHeight ? (st.scrollTop + st.clientHeight / 2) / st.scrollHeight : .5;
+  LB.zoom = Math.min(6, Math.max(0.2, LB.zoom * (dir > 0 ? 1.25 : 0.8)));
+  lbApply();
+  st.scrollLeft = px * st.scrollWidth - st.clientWidth / 2;
+  st.scrollTop = py * st.scrollHeight - st.clientHeight / 2;
+}
+
+function lbRotate(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!LB.nw) return;
+  LB.rot = (LB.rot + 90) % 360;
+  lbApply();
+  $('lbStage').scrollTop = 0;
+  $('lbStage').scrollLeft = 0;
+}
+
+function lbReset(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!LB.nw) return;
+  LB.zoom = 1; LB.rot = 0;
+  lbApply();
+  $('lbStage').scrollTop = 0;
+  $('lbStage').scrollLeft = 0;
+}
+
+function lbSave(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  const e = LB.list[LB.idx] || {};
+  if (e.gid && e.mid) saveImage(e.gid, e.mid);
+}
+
+/* 点空白（stage 本身）关闭；点图片、按钮不关 */
+function lbBackdrop(ev) {
+  const t = ev.target;
+  if (!t || !t.id) return;
+  if (t.id === 'lightbox' || t.id === 'lbStage') closeLightbox(ev);
 }
 
 /* 视频：浮层里直接播放原文件（服务端按 Range 流式返回） */
 function openVideo(gid, mid, ev) {
   if (ev) ev.stopPropagation();
-  stopLbVideo();
+  closeLightbox();
   const lb = $('lightbox');
-  $('lightboxImg').style.display = 'none';
-  $('lightboxImg').src = '';
   const v = document.createElement('video');
   v.className = 'lb-video';
   v.src = `/api/media?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(mid)}&kind=video`;
@@ -4479,7 +4877,8 @@ function openVideo(gid, mid, ev) {
   v.onclick = e => e.stopPropagation();     // 点播放器不要关浮层
   v.onerror = () => toast('视频加载失败');
   lb.appendChild(v);
-  lb.classList.add('show');
+  lb.classList.add('video', 'show');
+  document.body.classList.add('lb-open');
 }
 
 function stopLbVideo() {
@@ -4488,14 +4887,40 @@ function stopLbVideo() {
     v.src = '';
     v.remove();
   });
-  $('lightboxImg').style.display = '';
+  $('lightbox').classList.remove('video');
 }
 
 function imgFail(img) {
+  const w = img.closest ? img.closest('.img-wrap') : null;
+  if (w) {
+    w.classList.remove('loading', 'skeleton');
+    w.classList.add('failed');
+    if (!w.querySelector('.img-fail')) {
+      const d = document.createElement('span');
+      d.className = 'img-fail';
+      d.innerHTML = '图片加载失败 <button type="button" onclick="retryImg(event, this)">重试</button>';
+      w.appendChild(d);
+    }
+    return;
+  }
   const d = document.createElement('div');
   d.className = 'img-fail';
   d.textContent = '图片加载失败';
   if (img.replaceWith) img.replaceWith(d); else img.parentNode.replaceChild(d, img);
+}
+
+/* 失败占位里的「重试」：重新请求同一张图（带时间戳绕过失败的缓存） */
+function retryImg(ev, btn) {
+  if (ev) ev.stopPropagation();
+  const w = btn.closest('.img-wrap');
+  const img = w && w.querySelector('img.chat-img');
+  if (!img) return;
+  const old = w.querySelector('.img-fail');
+  if (old) old.remove();
+  w.classList.remove('failed');
+  w.classList.add('loading');
+  const base = img.dataset.src || img.getAttribute('src') || '';
+  img.src = base + (base.includes('?') ? '&' : '?') + '_r=' + Date.now();
 }
 
 /* 表情图片挂了就显示占位文字（不要整块消失） */
@@ -4514,14 +4939,111 @@ function videoFail(img) {
   if (box) box.replaceWith(d); else if (img.replaceWith) img.replaceWith(d);
 }
 
-function closeLightbox() {
-  $('lightbox').classList.remove('show');
+function closeLightbox(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  const lb = $('lightbox');
+  const wasOpen = lb.classList.contains('show');
+  lb.classList.remove('show', 'loading', 'failed');
+  document.body.classList.remove('lb-open');
   stopLbVideo();
-  $('lightboxImg').src = '';
+  if (!wasOpen) return;
+  LB.seq += 1;                       // 作废还在途的 onload / onerror
+  LB.list = []; LB.idx = -1;
+  const img = $('lightboxImg');
+  img.onload = null; img.onerror = null;
+  img.removeAttribute('src');
+  img.style.width = ''; img.style.height = '';
+  $('lbFrame').style.width = ''; $('lbFrame').style.height = '';
+  $('lbInfo').textContent = '';
 }
 
+/* 保存图片：原图存到数据目录 file 文件夹（与文件消息保存同一处） */
+async function saveImage(gid, mid) {
+  try {
+    const r = await fetch(`/api/save_image?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(mid)}`);
+    const d = await r.json().catch(() => ({}));
+    if (d.ok) {
+      const kb = d.size >= 1048576 ? (d.size / 1048576).toFixed(1) + ' MB'
+               : Math.max(1, Math.round(d.size / 1024)) + ' KB';
+      toast(`已保存到 file 文件夹：${d.name}（${kb}）`);
+      return true;
+    }
+    toast(`保存失败：${d.error || '未知错误'}`);
+  } catch (e) {
+    toast('保存失败：本地服务无响应');
+  }
+  return false;
+}
+
+/* 复制图片：先让本地服务把原图写进系统剪贴板（Windows）；不行再退回浏览器
+   Canvas→PNG→navigator.clipboard（WebView2 里可能被拒，仅作兜底）。 */
+async function copyImage(gid, mid, imgEl) {
+  try {
+    const r = await fetch(`/api/clipboard_image?gid=${encodeURIComponent(gid)}&mid=${encodeURIComponent(mid)}`);
+    const d = await r.json().catch(() => ({}));
+    if (d.ok) { toast('已复制图片'); return true; }
+  } catch (e) { /* 走浏览器兜底 */ }
+  try {
+    const full = (imgEl && imgEl.dataset && imgEl.dataset.full) || (imgEl && imgEl.src);
+    if (!full) throw new Error('no src');
+    const blob = await (await fetch(full)).blob();
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = bmp.width; c.height = bmp.height;
+    c.getContext('2d').drawImage(bmp, 0, 0);
+    const png = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('toBlob')), 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    toast('已复制图片');
+    return true;
+  } catch (e) { /* 两种方式都失败 */ }
+  toast('复制图片失败');
+  return false;
+}
+
+/* 拖拽平移：按住图片拖动滚动（放大后/超长图/旋转后看边缘） */
+(function initLbDrag() {
+  const st = $('lbStage');
+  if (!st) return;
+  let drag = null;
+  st.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.id !== 'lightboxImg') return;
+    drag = { x: e.clientX, y: e.clientY, sl: st.scrollLeft, st: st.scrollTop };
+    try { st.setPointerCapture(e.pointerId); } catch (err) {}
+    $('lightboxImg').style.cursor = 'grabbing';
+  });
+  st.addEventListener('pointermove', e => {
+    if (!drag) return;
+    st.scrollLeft = drag.sl - (e.clientX - drag.x);
+    st.scrollTop = drag.st - (e.clientY - drag.y);
+  });
+  const end = () => {
+    if (!drag) return;
+    drag = null;
+    $('lightboxImg').style.cursor = '';
+  };
+  st.addEventListener('pointerup', end);
+  st.addEventListener('pointercancel', end);
+  st.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;             // Ctrl+滚轮缩放；普通滚轮留给滚动查看
+    e.preventDefault();
+    lbZoom(e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+})();
+
 document.addEventListener('keydown', e => {
+  const lb = $('lightbox');
+  if (!lb.classList.contains('show')) {
+    if (e.key === 'Escape') closeLightbox();
+    return;
+  }
   if (e.key === 'Escape') closeLightbox();
+  else if (e.key === 'ArrowLeft') lbNav(-1);
+  else if (e.key === 'ArrowRight') lbNav(1);
+  else if (e.key === '+' || e.key === '=') lbZoom(1);
+  else if (e.key === '-' || e.key === '_') lbZoom(-1);
+  else if (e.key === '0') lbReset();
+  else if (e.key === 'r' || e.key === 'R') lbRotate();
+  else if (e.key === 's' || e.key === 'S') lbSave();
 });
 
 /* 清空搜索栏三个条件并恢复默认列表（关键词 / 时间 / 昵称） */
@@ -4647,6 +5169,9 @@ $('msgs').addEventListener('scroll', () => {
 let syncTimer = null;
 let lastSyncPhase = null;
 let lastListSync = 0;        // 上次就地重刷左栏的时间（限流用）
+let lastBodySync = 0;        // 上次边补边刷当前群正文的时间（限流用）
+let syncBodyLoading = false; // 正文刷新进行中，避免轮询并发重复 load
+let syncWrittenSeen = {};    // 正文已跟到的「按群写入条数」，避免同一批消息反复 load
 let syncBarOn = false;       // 进度条是否挂出来了（只有手动同步会挂）
 let syncBarHide = null;
 
@@ -4764,8 +5289,12 @@ async function pollSync() {
     if (st.phase !== lastSyncPhase) {
       lastSyncPhase = st.phase;
       loadGroups();
+      invalidateCalCounts();   // 补历史按会话写入，日历条数跟着变
       // 前后文/引用跳转视图是「按 mid 定住」的，同步推进别把它刷掉
-      if (currentGroup && !inContextView) load();
+      if (currentGroup && !inContextView) {
+        syncWrittenSeen[currentGroup] = (st.written && st.written[currentGroup]) || 0;
+        load();
+      }
     }
     // 同步是「一个会话一个会话」往里写的，写到哪个群，左栏的预览、时间和未读气泡
     // 就该跟到哪个群。以前只在阶段切换时刷一次，长同步（上百个会话）期间左栏会一直
@@ -4776,14 +5305,30 @@ async function pollSync() {
       lastListSync = Date.now();
       refreshGroupList().catch(() => {});
     }
+    // 边补边刷正文：后台一页一页写库，当前群一旦有新消息落库就重刷，
+    // 不必等整轮同步结束。只在不翻历史/无搜索筛选/停在最底部时刷，
+    // 否则会把正往上翻或看搜索结果的用户拽回底部；这时左栏照常更新，
+    // 等用户回到底部后下一拍再补进来。
+    if (currentGroup && !inContextView && !hasFilter() && isNearBottom()
+        && !syncBodyLoading && Date.now() - lastBodySync > 2500) {
+      const w = (st.written && st.written[currentGroup]) || 0;
+      if (w > (syncWrittenSeen[currentGroup] || 0)) {
+        syncBodyLoading = true;
+        lastBodySync = Date.now();
+        syncWrittenSeen[currentGroup] = w;
+        load().finally(() => { syncBodyLoading = false; });
+      }
+    }
     syncTimer = setTimeout(pollSync, 1000);
     return;
   }
 
+  syncWrittenSeen = {};       // 本轮结束，下一轮重新计基线
   $('syncBtn').disabled = false;
   finishSyncBar(!!(st.result && st.result.ok), st.result);
   if (st.result && st.result.ok) {
     loadGroups();
+    invalidateCalCounts();
     if (currentGroup && !inContextView) load();
   } else if (st.result) {
     const err = st.result.error || '未知错误';
@@ -4811,8 +5356,27 @@ const CAL_MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月',
                     '七月', '八月', '九月', '十月', '十一月', '十二月'];
 let calY = 0, calM = 0;
 let calCounts = {}, calCountsKey = '';
+let calDirty = false, calRefreshTimer = null;
 let calMode = 'search', calAnchor = null;   // search=聊天搜索栏 / ai=AI 面板日期选择
 let aiDate = '';                            // AI 面板选定日期，默认今天
+
+/* 新消息 / 撤回 / 同步完成后打脏标记：日历关着时只失效缓存不发请求，
+   正开着时合并 1.5 秒内的变化重算一次，避免热群刷屏反复查询 */
+function invalidateCalCounts() {
+  calCountsKey = '';
+  calCounts = {};
+  const el = $('dateCal');
+  if (!el || el.style.display !== 'block') return;
+  calDirty = true;
+  if (calRefreshTimer) return;
+  calRefreshTimer = setTimeout(() => {
+    calRefreshTimer = null;
+    if (calDirty && el.style.display === 'block') {
+      calDirty = false;
+      loadCalCounts();
+    }
+  }, 1500);
+}
 
 function calKey(y, m, d) {
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -4869,6 +5433,7 @@ async function loadCalCounts() {
   const key = gid + '|' + from;
   if (calCountsKey === key) return;
   calCountsKey = key;
+  calDirty = false;
   try {
     const d = await (await fetch('/api/calendar/counts?group_id=' + encodeURIComponent(gid)
       + '&from=' + from + '&to=' + to)).json();
@@ -5419,6 +5984,7 @@ async function initAi() {
   // 默认展开（用户要求），仅当用户手动收起过才记住收起状态
   if (saved === '0') $('aiPanel').classList.add('collapsed');
   await loadAiConfig();
+  refreshAiHistory(false);
 }
 
 async function loadAiConfig() {
@@ -5590,7 +6156,7 @@ function renderAiReportCards(body, map) {
     }
     const cardLine = line.replace(/^[-*•]\s+/, '');
     if (!inTopic) { html += '<div class="ai-report-group">'; inTopic = true; }
-    const m = cardLine.match(/^(\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2})\s*\|\s*([^|]+?)\s*\|\s*(.+)$/);
+    const m = cardLine.match(/^(\d{1,2}:\d{2}(?::\d{2})?|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}(?::\d{2})?)\s*\|\s*([^|]+?)\s*\|\s*(.+)$/);
     if (m) {
       html += '<div class="ai-report-card">'
         + `<span class="ai-report-time">${m[1]}</span>`
@@ -5605,22 +6171,28 @@ function renderAiReportCards(body, map) {
   return html + '</div>';
 }
 
+function trimAiPlain(s) {
+  // 去掉正文开头、结尾以及 <日报> 前后模型多写的空行，避免 pre-wrap 渲染出空白行
+  return s.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/(?:\r?\n[ \t]*)+$/, '');
+}
+
 function renderAiText(text, citations) {
   const map = citations || aiCitations || {};
   const all = esc(text);
   const re = /&lt;日报&gt;([\s\S]*?)(?:&lt;\/日报&gt;|$)/g;
   let out = '', last = 0, m;
   while ((m = re.exec(all)) !== null) {
-    out += renderAiInline(all.slice(last, m.index), map);
+    out += renderAiInline(trimAiPlain(all.slice(last, m.index)), map);
     out += renderAiReportCards(m[1], map);
     last = m.index + m[0].length;
   }
-  return out + renderAiInline(all.slice(last), map);
+  return out + renderAiInline(trimAiPlain(all.slice(last)), map);
 }
 
 async function jumpAiCitation(n) {
   const c = aiCitations[n];
   if (!c) return;
+  closeAiHistory();
   if (c.group_id !== currentGroup) {
     selectGroup(c.group_id);
     await new Promise(r => setTimeout(r, 180));
@@ -5664,6 +6236,7 @@ function stopAi() {
 
 async function askAi(question) {
   if (aiRunning) return;
+  closeAiHistory();
   if (!aiCfg || !aiCfg.configured || !aiCfg.privacy_accepted) {
     toast('请先在设置里配置 API Key 并确认隐私说明');
     openSettings();
@@ -5691,12 +6264,12 @@ async function askAi(question) {
   thinkBox.appendChild(thinkHead);
   thinkBox.appendChild(thinkBody);
   aiBody().appendChild(thinkBox);
-  let thinkManual = false, thinkClosed = false, thinkUsage = null;
+  let thinkManual = false, thinkClosed = false, thinkUsage = null, thinkElapsed = 0;
   function thinkLabel() {
     const label = thinkHead.querySelector('.ai-thinking-label');
     if (!thinkClosed) { label.textContent = '思考中…'; return; }
     const act = thinkBox.classList.contains('open') ? '点击收起' : '点击查看';
-    label.textContent = '已完成 ' + fmtDuration(performance.now() - t0) + ' · '
+    label.textContent = '已完成 ' + fmtDuration(thinkElapsed) + ' · '
       + fmtUsage(thinkUsage) + ' · ' + act;
   }
   function autoScrollThink() {
@@ -5724,6 +6297,8 @@ async function askAi(question) {
   function closeThink() {
     if (thinkClosed) return;
     thinkClosed = true;
+    // 思考结束瞬间冻结耗时；之后展开/收起只换提示文字，不再刷新时间
+    thinkElapsed = performance.now() - t0;
     if (!thinkManual) thinkBox.classList.remove('open');
     thinkLabel();
     if (thinkBox.classList.contains('open')) aiScroll();
@@ -5780,13 +6355,18 @@ async function askAi(question) {
           botEl.innerHTML = renderAiText(ctx.rawText, aiCitations);
           aiScroll();
         } else if (ev === 'citations') {
+          // 后端校验并把实际用到的引用重排为连续编号，清空旧映射后重建
+          aiCitations = {};
           (obj.map || []).forEach(c => { aiCitations[c.n] = c; });
+          if (typeof obj.text === 'string') ctx.rawText = obj.text;
           botEl.innerHTML = renderAiText(ctx.rawText, aiCitations);
           aiScroll();
         } else if (ev === 'error') {
           closeThink();
           botEl.className = 'ai-msg error';
-          botEl.textContent = obj.message || '分析失败';
+          const detail = (obj.detail || '').trim();
+          botEl.innerHTML = esc(obj.message || '分析失败')
+            + (detail ? '<div class="ai-error-detail">' + esc(detail) + '</div>' : '');
         } else if (ev === 'done') {
           closeThink();
           thinkUsage = obj.usage || null;
@@ -5818,7 +6398,113 @@ async function askAi(question) {
       aiBody().appendChild(usageEl);
       aiScroll();
     }
+    refreshAiHistory(false);
   }
+}
+
+/* ---------- 本地 AI 历史对话回看 ---------- */
+let aiHistoryOpen = false;
+let aiHistorySessions = [];
+let aiHistorySavedCites = null;
+
+function aiHistText(s) {
+  return String(s || '').replace(/<\/?日报>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+async function refreshAiHistory(showView) {
+  try {
+    const data = await fetchJSON('/api/ai/history');
+    aiHistorySessions = (data && data.sessions) || [];
+  } catch (e) { aiHistorySessions = []; }
+  const cnt = $('aiHistCount');
+  if (cnt) cnt.textContent = aiHistorySessions.length ? ' ' + aiHistorySessions.length : '';
+  if (aiHistoryOpen && showView !== false) renderAiHistoryList();
+}
+
+function toggleAiHistory() {
+  if (aiHistoryOpen) { closeAiHistory(); return; }
+  aiHistoryOpen = true;
+  aiHistorySavedCites = aiCitations;
+  const view = $('aiHistoryView');
+  view.classList.add('open');
+  $('aiHistoryBtn').classList.add('on');
+  renderAiHistoryList();
+  refreshAiHistory();
+}
+
+function closeAiHistory() {
+  if (!aiHistoryOpen) return;
+  aiHistoryOpen = false;
+  $('aiHistoryView').classList.remove('open');
+  $('aiHistoryBtn').classList.remove('on');
+  if (aiHistorySavedCites) aiCitations = aiHistorySavedCites;
+  aiHistorySavedCites = null;
+}
+
+function renderAiHistoryList() {
+  const box = $('aiHistoryView');
+  if (!box) return;
+  const bar = '<div class="ai-hist-bar"><span class="ai-hist-bar-title">历史对话</span>'
+    + '<span class="ai-spacer"></span>'
+    + '<button class="ai-hbtn" onclick="closeAiHistory()">返回当前</button></div>';
+  if (!aiHistorySessions.length) {
+    box.innerHTML = bar + '<div class="ai-hist-empty">还没有保存的对话记录。<br>完成一次提问后会自动保存在本机。</div>';
+    return;
+  }
+  const items = aiHistorySessions.map(s => {
+    const last = [...(s.turns || [])].reverse().find(t => t.role === 'assistant');
+    const preview = aiHistText(last && last.content).slice(0, 100);
+    return '<div class="ai-hist-item" data-sid="' + esc(s.id) + '" onclick="openAiHistorySession(\'' + esc(s.id) + '\')">'
+      + '<div class="ai-hist-title">' + esc(s.title || '未命名对话') + '</div>'
+      + '<div class="ai-hist-meta">' + esc(fmtWhen(s.updated_at || s.created_at))
+      + ' · ' + (s.scope === 'all' ? '全部群' : '当前群') + '</div>'
+      + (preview ? '<div class="ai-hist-preview">' + esc(preview) + '</div>' : '')
+      + '</div>';
+  }).join('');
+  box.innerHTML = bar + '<div class="ai-hist-list">' + items + '</div>';
+}
+
+function openAiHistorySession(id) {
+  const s = aiHistorySessions.find(x => x.id === id);
+  if (!s) return;
+  const turns = s.turns || [];
+  const map = {};
+  turns.forEach(t => {
+    let cs = t.citations;
+    if (typeof cs === 'string') { try { cs = JSON.parse(cs); } catch (e) { cs = []; } }
+    (cs || []).forEach(c => { map[c.n] = c; });
+  });
+  aiCitations = map;
+  const body = turns.map(t => {
+    if (t.role === 'user') return '<div class="ai-msg user">' + esc(t.content) + '</div>';
+    return '<div class="ai-msg bot">' + renderAiText(t.content || '', map) + '</div>';
+  }).join('');
+  const bar = '<div class="ai-hist-bar">'
+    + '<button class="ai-hbtn" onclick="renderAiHistoryList()">← 返回</button>'
+    + '<span class="ai-hist-bar-title">' + esc(s.title || '未命名对话') + '</span>'
+    + '<span class="ai-spacer"></span>'
+    + '<button class="ai-hbtn" onclick="closeAiHistory()">关闭</button></div>';
+  $('aiHistoryView').innerHTML = bar + '<div class="ai-hist-detail">' + body + '</div>';
+}
+
+function showAiHistMenu(sid, x, y) {
+  hideGroupMenu();
+  const menu = document.createElement('div');
+  menu.className = 'ctxmenu';
+  menu.innerHTML = '<div class="ctx-item" data-act="del">删除此条记录</div>';
+  menu.style.left = Math.min(x, window.innerWidth - 150) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - 46) + 'px';
+  menu.addEventListener('click', async ev => {
+    ev.stopPropagation();
+    if (!ev.target.closest('.ctx-item')) return;
+    hideGroupMenu();
+    try {
+      await fetch('/api/ai/history/' + encodeURIComponent(sid), { method: 'DELETE' });
+      await refreshAiHistory();
+      toast('已删除该条历史记录');
+    } catch (e) { toast('删除失败'); }
+  });
+  document.body.appendChild(menu);
 }
 
 async function clearAiHistory() {
@@ -5827,6 +6513,7 @@ async function clearAiHistory() {
   const intro = $('aiIntro');
   if (intro) intro.textContent = '已清空对话。回答中的 [编号] 可点击跳回原消息。';
   aiCitations = {};
+  await refreshAiHistory();
   toast('AI 对话已清空');
 }
 </script>

@@ -43,8 +43,8 @@ TOOL_DEFS = [
         "type": "function",
         "function": {
             "name": "summarize_range",
-            "description": ("按群与日期范围对【全部】非系统消息做分块摘要（map-reduce）：按时间每 100 条一段，"
-                            "逐段提炼要点后返回各段要点（最多 10 段 = 1000 条，超出会明确告知未覆盖条数），"
+            "description": ("按群与日期范围对【全部】非系统消息做分块摘要（map-reduce）：300 条以内一次请求完成，"
+                            "超过 300 条才按每 300 条一段逐段提炼（最多 10 段 = 3000 条，超出会明确告知未覆盖条数），"
                             "同时为每段挑出少量真实代表性消息并登记为可点击的 [编号] 引用。"
                             "适合日报、总结、「错过了哪些重要讨论」等需要覆盖大量消息的语义问题；"
                             "回答里只能用本工具返回的真实 [编号] 引用，不要自行编造编号。"),
@@ -108,10 +108,10 @@ MAX_DAYS = 90
 MAX_STATS_DAYS = 3650
 MAX_KEYWORD = 60
 
-# summarize_range 分块参数：每段 100 条、最多 10 段（1000 条），覆盖常见单日群聊量
-SUMMARIZE_CHUNK = 100
+# summarize_range 分块参数：≤300 条单请求、超长才分段（瓶颈是 RPM 而非 TPM，优先减少请求数）
+SUMMARIZE_CHUNK = 300
 SUMMARIZE_MAX_CHUNKS = 10
-SUMMARIZE_BLOCK_CHARS = 16000
+SUMMARIZE_BLOCK_CHARS = 32000
 SUMMARIZE_REP_PER_CHUNK = 3
 
 _SUMMARY_SYSTEM = (
@@ -366,7 +366,7 @@ def _pick_representative_rows(rows, k):
     return [ranked[round(j * (len(ranked) - 1) / max(1, k - 1))][1] for j in range(k)]
 
 
-def _summarize_range(conn, args, groups, cfg, usage_out=None, collector=None):
+def _summarize_range(conn, args, groups, cfg, usage_out=None, collector=None, cancel=None):
     """对范围内全部非系统消息做分块摘要（map-reduce），并登记真实可点击的 [编号] 代表消息。"""
     gid = str(args.get("group_id") or "").strip()
     if not gid or gid not in groups:
@@ -391,6 +391,8 @@ def _summarize_range(conn, args, groups, cfg, usage_out=None, collector=None):
     blocks = 0
     rep_lines = []
     for i in range(chunks):
+        if cancel is not None and cancel.is_set():
+            raise ai_llm.LLMError("CANCELLED")
         offset = i * SUMMARIZE_CHUNK
         rows = _fetch_chunk_asc(conn, gid, d0, d1, offset, SUMMARIZE_CHUNK)
         if not rows:
@@ -408,7 +410,9 @@ def _summarize_range(conn, args, groups, cfg, usage_out=None, collector=None):
         # 每段挑少量真实消息登记为可点击 [编号]，让日报里的引用能跳回原文
         chunk_reps = []
         if collector is not None:
-            for r in _pick_representative_rows(rows, SUMMARIZE_REP_PER_CHUNK):
+            # 段变大后按条数放宽代表消息数，避免单请求时 [编号] 引用过少
+            rep_k = min(12, max(SUMMARIZE_REP_PER_CHUNK, len(rows) // 12))
+            for r in _pick_representative_rows(rows, rep_k):
                 if collector.add(r, gname, r["display_name"]):
                     c = collector.citations[-1]
                     rep_line = f"[{c['n']}] {c['time']} | {c['sender']}：{c['text']}"
@@ -424,10 +428,15 @@ def _summarize_range(conn, args, groups, cfg, usage_out=None, collector=None):
             msg = ai_llm.chat_once(map_cfg, [
                 {"role": "system", "content": _SUMMARY_SYSTEM},
                 {"role": "user", "content": user_prompt},
-            ], timeout=90, usage_out=usage_out)
+            ], timeout=120, usage_out=usage_out, cancel=cancel)
             summary = (msg.get("content") or "").strip() or "（本段未返回要点）"
+        except ai_llm.LLMError as e:
+            # 取消或限流必须立刻中断整次工具，不能继续把剩余段打出去
+            if e.code in ("CANCELLED", "RATE_LIMIT"):
+                raise
+            summary = f"（本段摘要失败：{e.message}）"
         except Exception as e:
-            summary = f"（本段摘要失败：{getattr(e, 'message', None) or e}）"
+            summary = f"（本段摘要失败：{e}）"
         lines.append(f"【第 {i + 1} 段：第 {offset + 1}~{offset + len(rows)} 条，{t0} ~ {t1}】")
         lines.append(summary)
     if rep_lines:
@@ -439,18 +448,19 @@ def _summarize_range(conn, args, groups, cfg, usage_out=None, collector=None):
                  "<日报> 话题：话题名 / HH:MM | 发送者 | 要点 [编号] / … </日报>，"
                  "<日报> 内只能有话题行与卡片行，总条数/覆盖范围/概览/说明等非具体发言的内容"
                  "一律写在 <日报> 外面按普通文字输出；"
+                 "卡片数量不得超过上述真实编号数量，宁可少写卡片，也不要编造编号或消息内容；"
                  "同一话题内按时间从早到晚排序；回答时须写明覆盖范围（共多少条、覆盖了多少条）。")
     return "\n".join(lines)
 
 
-def run_tool(conn, name, args, collector, cfg, usage_out=None):
+def run_tool(conn, name, args, collector, cfg, usage_out=None, cancel=None):
     """执行白名单工具，返回给模型的简明文本结果。"""
     args = args if isinstance(args, dict) else {}
     groups = _valid_groups(conn)
     if name == "message_stats":
         return _stats_query(conn, args, groups)
     if name == "summarize_range":
-        return _summarize_range(conn, args, groups, cfg, usage_out, collector)
+        return _summarize_range(conn, args, groups, cfg, usage_out, collector, cancel)
     d0, d1 = _date_range(args.get("date_from"), args.get("date_to"))
 
     if name == "query_messages":

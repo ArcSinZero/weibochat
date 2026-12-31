@@ -14,8 +14,9 @@
 ⚠ msget_thumbnail 会把长宽比夹进 [5:12, 12:5]：
   超宽横条 1170×202 拿回来是 600×250（左右各切掉一大块，图上的图标和字全没了），
   超长截图 1080×5600 拿回来是 250×600（上下被切）。
-  所以缩略图只能当「气泡预览」，不能当「这张图」——点开必须走 ensure_original()
-  取 msget 原图，否则用户点开看到的还是半张。
+  所以气泡缩略图遇到这种「贴边比例」不再用 CDN 裁剪版：改取 msget 原图，
+  在本地等比缩到气泡够用的尺寸（<fid>.fit.<ext>，不裁剪）；点开大图仍走
+  ensure_original() 取完整原图。
 """
 
 import re
@@ -156,19 +157,105 @@ def fetch_meta(client, fid, gid=None):
     }
 
 
-def ensure_thumb(client, conn, fid, gid=None, force=False):
-    """确保本地有这张缩略图，返回 {path, ratio, ext, bytes}。
+# CDN 夹取区间 [5:12, 12:5]（高宽比 0.4167 ~ 2.4）：缩略图比例贴到边，
+# 说明原图被中心裁剪过（不是原图本来就这么扁/这么长）
+CROP_MIN = 5 / 12
+CROP_MAX = 12 / 5
+CROP_EDGE = 0.012      # size 参数取整带来的误差余量
 
-    气泡里显示的就是这份（600px，网页版同款）。缩略图会被 CDN 裁剪，
-    所以「点开看整张」要走 ensure_original()，别拿这份当原图。
+
+def _looks_cropped(ratio):
+    """缩略图比例是不是正好贴在 CDN 的裁剪边界上（≈ 被裁剪过）。
+
+    注意是「贴着边界」（0.4167±0.012 或 2.4±0.012），不是小于/大于边界：
+    我们自己缓存的原图真实比例可能远在边界外侧（如 0.17、5.2），那不是裁剪值。
+    """
+    if not ratio:
+        return False
+    return abs(ratio - CROP_MIN) <= CROP_EDGE or abs(ratio - CROP_MAX) <= CROP_EDGE
+
+
+def _fit_image(data, ext, max_w=900, max_h=1020):
+    """超宽/超长图：本地等比缩到 2x 屏气泡够看的尺寸（不裁剪），省内存省磁盘。
+
+    没装 Pillow 或处理失败就原样返回——宁可用大图，也不能丢内容。
+    """
+    if ext == "gif":
+        return data, ext               # 保留动图
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        w, h = im.size
+        if w <= max_w and h <= max_h:
+            return data, ext
+        s = min(max_w / w, max_h / h)
+        im = im.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
+        buf = io.BytesIO()
+        if ext == "png":
+            im.save(buf, "PNG", optimize=True)
+        elif ext == "webp":
+            im.save(buf, "WEBP", quality=88)
+        else:
+            if im.mode not in ("RGB", "L"):
+                im = im.convert("RGB")
+            im.save(buf, "JPEG", quality=88, optimize=True)
+        out = buf.getvalue()
+        return (out, ext) if out else (data, ext)
+    except Exception:
+        return data, ext
+
+
+def ensure_thumb(client, conn, fid, gid=None, force=False):
+    """确保本地有这张图的气泡缓存，返回 {path, ratio, ext, bytes}。
+
+    普通图用 600px 缩略图（网页版同款，快、省空间）；会被 CDN 裁剪的
+    超宽/超长图改走原图等比缩小版（<fid>.fit.<ext>），保证气泡里看到的不是半截。
+    「点开看整张」仍走 ensure_original()。
     """
     fid = str(fid)
     row = get_media(conn, fid)
-    if row and row["path"] and not force and Path(row["path"]).exists():
-        return {"path": row["path"], "ratio": row["ratio"],
-                "ext": row["ext"], "bytes": row["bytes"]}
+    old_path = None
+    if row and row["path"] and not force:
+        p = Path(row["path"])
+        if p.exists():
+            # 旧版缓存：CDN 缩略图比例贴边 = 被裁过（文件名没有 .fit.），重取完整图
+            r0 = row["ratio"] or 0
+            stale = ".fit." not in p.name and _looks_cropped(r0)
+            if not stale:
+                return {"path": row["path"], "ratio": row["ratio"],
+                        "ext": row["ext"], "bytes": row["bytes"]}
+            old_path = p
 
     meta = fetch_meta(client, fid, gid)
+    if _looks_cropped(meta["ratio"]):
+        data = _download_original(client, fid)
+        if data:
+            ext = _sniff_ext(data)
+            wh = _img_wh(data)
+            real_ratio = round(wh[1] / wh[0], 4) if wh and wh[0] else meta["ratio"]
+            fit, ext = _fit_image(data, ext)
+            out = media_dir() / f"{fid}.fit.{ext}"
+            tmp = out.with_suffix(out.suffix + ".part")
+            tmp.write_bytes(fit)
+            tmp.replace(out)
+            # 旧缓存可能是被裁过的缩略图：ratio/path 必须强制覆盖成完整图这份
+            #（upsert_media 的 COALESCE 会保留旧 ratio，不能只用它）
+            upsert_media(conn, fid, gid=gid, ext=ext, size=len(fit),
+                         ratio=real_ratio, path=str(out), commit=False)
+            conn.execute("UPDATE media SET ratio=?, path=?, ext=?, bytes=? WHERE fid=?",
+                         (real_ratio, str(out), ext, len(fit), fid))
+            conn.commit()
+            if old_path and old_path != out:
+                try:
+                    old_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return {"path": str(out), "ratio": real_ratio, "ext": ext,
+                    "bytes": len(fit)}
+        # 原图取不到就退回收缩略图（被裁总比没有强）
+
     r = client.s.get(meta["thumb_url"], headers={"Referer": UA_REFERER}, timeout=30)
     if r.status_code != 200 or not r.content:
         raise MediaError(f"缩略图 HTTP {r.status_code}")
@@ -283,7 +370,7 @@ def ensure_msget(client, conn, fid, gid=None, force=False):
     return {"path": str(out), "ext": ext, "bytes": total, "ratio": ratio}
 
 
-def ensure_remote_url(client, conn, url, key):
+def ensure_remote_url(client, conn, url, key, referer=None):
     """下载一张直链图并缓存（动画表情在 wx*.sinaimg.cn，不是 mss fid 渠道）。"""
     key = str(key)
     row = get_media(conn, key)
@@ -291,7 +378,7 @@ def ensure_remote_url(client, conn, url, key):
         return {"path": row["path"], "ext": row["ext"], "bytes": row["bytes"],
                 "ratio": row["ratio"]}
 
-    r = client.s.get(url, headers={"Referer": UA_REFERER}, timeout=30)
+    r = client.s.get(url, headers={"Referer": referer or UA_REFERER}, timeout=30)
     if r.status_code != 200 or not r.content:
         raise MediaError(f"直链图 HTTP {r.status_code}")
     ctype = (r.headers.get("content-type") or "").lower()
