@@ -2,14 +2,15 @@
 """右侧 AI Agent 的只读工具集。
 
 安全边界：
-- 只有白名单四个只读工具，全部参数化 SQL，不接受模型传入的任意 SQL；
+- 只有白名单只读工具，全部参数化 SQL，不接受模型传入的任意 SQL；
 - 统一复用 store.NOT_SYS_SQL 与 display_name_sql，系统提示不进证据、昵称口径与界面一致；
 - 每条证据带 [n] 编号并保存 mid 映射，前端只把真实存在的编号渲染为可点击引用；
+- 统计与目录类工具只返回聚合结果，不返回本地文件路径、凭证或同步游标；
 - summarize_range 对全量消息分块调用模型提炼要点（map-reduce），并为每段登记少量真实代表消息供 [编号] 点击引用。
 """
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import ai_llm
 import store
@@ -19,10 +20,10 @@ TOOL_DEFS = [
         "type": "function",
         "function": {
             "name": "query_messages",
-            "description": ("按群、时间、发送人或关键词读取聊天消息（按时间正序）。用于查看原文、找引用证据。"
-                            "结果会告知该范围总条数与本次可读预算；若还有更早消息未读，"
+            "description": ("按群、时间、发送人或关键词读取聊天消息（按时间正序），用于查看原文与引用证据。"
+                            "结果会告知该范围总条数与本次可读预算；还有更早消息时，"
                             "可带 offset 继续读取（offset=已读条数）。"
-                            "若该范围消息很多且需要覆盖全部内容做日报/总结，改用 summarize_range。"),
+                            "适合逐条查看或定位具体消息；一次性覆盖大量消息做摘要可用 summarize_range。"),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -43,11 +44,10 @@ TOOL_DEFS = [
         "type": "function",
         "function": {
             "name": "summarize_range",
-            "description": ("按群与日期范围对【全部】非系统消息做分块摘要（map-reduce）：300 条以内一次请求完成，"
-                            "超过 300 条才按每 300 条一段逐段提炼（最多 10 段 = 3000 条，超出会明确告知未覆盖条数），"
+            "description": ("按群与日期范围对非系统消息做分块摘要（map-reduce）：300 条以内一次请求完成，"
+                            "超过 300 条按每 300 条一段逐段提炼（最多 10 段 = 3000 条，超出会明确告知未覆盖条数），"
                             "同时为每段挑出少量真实代表性消息并登记为可点击的 [编号] 引用。"
-                            "适合日报、总结、「错过了哪些重要讨论」等需要覆盖大量消息的语义问题；"
-                            "回答里只能用本工具返回的真实 [编号] 引用，不要自行编造编号。"),
+                            "适合日报、总结、「错过了哪些重要讨论」等需要覆盖大量消息的语义问题。"),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -83,20 +83,99 @@ TOOL_DEFS = [
         "type": "function",
         "function": {
             "name": "message_stats",
-            "description": ("全量精确统计非系统消息的条数与排行（SQL 聚合，不受逐条读取上限影响）。"
-                            "仅用于明确问「谁说话最多」「本月/某天发了多少条」「每天消息数」等纯计数/排行问题；"
-                            "「本月」指当月 1 日到今天。本工具不含消息正文，若问题涉及讨论内容、观点、事件或"
-                            "「错过了什么重要讨论」，必须继续调用 query_messages / search_messages 读取原文，"
-                            "不能只报条数。"),
+            "description": ("全量精确统计非系统消息的条数与排行（SQL 聚合，不受逐条读取上限影响），"
+                            "不含消息正文。可按发送者、日期、月份、群、小时或星期分组，"
+                            "支持 sender_id 指定单人（如「我在群里的发言数」）及按时间升序/降序；"
+                            "「本月」指当月 1 日到今天。涉及讨论内容、观点或事件时，"
+                            "可配合 query_messages / search_messages / summarize_range 读取原文。"),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "group_id": {"type": "string", "description": "限定群 ID，省略则统计全部群"},
+                    "sender_id": {"type": "string", "description": "限定发送者 uid，如统计某人在群里的发言数"},
                     "date_from": {"type": "string", "description": "起始日期 YYYY-MM-DD，可省略"},
                     "date_to": {"type": "string", "description": "结束日期 YYYY-MM-DD，可省略"},
-                    "by": {"type": "string", "enum": ["sender", "day", "group"],
-                           "description": "分组维度：sender=按发送者排行（默认），day=按天，group=按群"},
-                    "limit": {"type": "integer", "description": "排行返回前几条，默认 10，上限 30"},
+                    "by": {"type": "string",
+                           "enum": ["sender", "day", "month", "group", "hour", "weekday"],
+                           "description": "分组维度：sender=按人排行（默认），day=按天，month=按月，group=按群，hour=按小时，weekday=按星期"},
+                    "order": {"type": "string", "enum": ["desc", "asc", "time_asc", "time_desc"],
+                              "description": "排序：desc=按条数降序（默认），asc=按条数升序，time_asc/time_desc=按时间维度从早到晚/从晚到早（仅 day/month/hour/weekday）"},
+                    "limit": {"type": "integer", "description": "返回前几条，默认 10，上限 100"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_conversations",
+            "description": ("列出本地保存的会话目录（群聊/单聊）及其 ID、消息数、成员数、最后活跃日期；"
+                            "可按名称搜索或按活跃度/消息数/名称排序。适合回答「有哪些群」「找某个群的 ID」。"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "keyword": {"type": "string", "description": "按会话名称模糊筛选，可省略"},
+                    "kind": {"type": "string", "enum": ["group", "user"],
+                             "description": "会话类型：group=群聊，user=单聊，省略则全部"},
+                    "sort": {"type": "string", "enum": ["active", "messages", "name"],
+                             "description": "排序：active=最后活跃（默认），messages=消息数，name=名称"},
+                    "limit": {"type": "integer", "description": "最多返回条数，默认 40，上限 100"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_members",
+            "description": ("列出某会话里的发言人目录：uid、显示名、微博昵称、备注与本地发言条数；"
+                            "可按名字/备注/uid 搜索。适合回答「群里有哪些人」「某人的 uid 是什么」。"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "group_id": {"type": "string", "description": "群/会话 ID"},
+                    "keyword": {"type": "string", "description": "按显示名、微博昵称、备注或 uid 模糊筛选，可省略"},
+                    "limit": {"type": "integer", "description": "最多返回条数，默认 50，上限 100"},
+                },
+                "required": ["group_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_context",
+            "description": ("按消息 mid 或时间定位一条锚点消息，读取它前后各若干条非系统消息"
+                            "（按时间正序，登记真实可点击 [编号]）。适合回答「这条消息前后聊了什么」"
+                            "「当时几点附近说了什么」；需要精确时间范围全文时用 query_messages。"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "group_id": {"type": "string", "description": "群/会话 ID"},
+                    "mid": {"type": "string", "description": "锚点消息 mid（msg_key），与 time_str 二选一"},
+                    "time_str": {"type": "string", "description": "锚点时间，如 2026-11-26 14:20（定位不早于该时间的最近一条），与 mid 二选一"},
+                    "around": {"type": "integer", "description": "前后各取条数，默认 8，上限 30"},
+                },
+                "required": ["group_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "media_stats",
+            "description": ("按群与日期统计消息的内容类型分布（纯文本、图片、视频、动画表情、文件、"
+                            "链接卡片及含链接消息）与占比，不含正文与本地文件路径。"
+                            "适合回答「群里发过多少图/视频/文件」「链接多不多」。"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "group_id": {"type": "string", "description": "限定群 ID，省略则统计全部群"},
+                    "sender_id": {"type": "string", "description": "限定发送者 uid，可省略"},
+                    "date_from": {"type": "string", "description": "起始日期 YYYY-MM-DD，可省略"},
+                    "date_to": {"type": "string", "description": "结束日期 YYYY-MM-DD，可省略"},
                 },
                 "required": [],
             },
@@ -112,12 +191,16 @@ MAX_KEYWORD = 60
 SUMMARIZE_CHUNK = 300
 SUMMARIZE_MAX_CHUNKS = 10
 SUMMARIZE_BLOCK_CHARS = 32000
-SUMMARIZE_REP_PER_CHUNK = 3
+SUMMARIZE_REP_MAX = 12
+
+_REP_MARK_RE = re.compile(r"⟨(\d+)⟩")
 
 _SUMMARY_SYSTEM = (
     "你是聊天记录分块摘要助手。请客观提炼给定聊天片段的核心内容：主要话题、"
-    "关键事实与结论、重要观点或分歧、值得注意的发言。不要编造片段中没有的信息，"
-    "不要写「以下」「综上」等套话，用简洁的中文分点列出（不超过 220 字）。"
+    "关键事实与结论、重要观点或分歧、值得注意的发言，用简洁的中文分点列出（不超过 220 字）。"
+    "每条消息前有 ⟨编号⟩ 标记；请自行判断哪些消息最有代表价值、信息含量最高，"
+    "在要点中用 ⟨编号⟩ 标出出处（每段 3~12 条，宁缺毋滥）。"
+    "不要编造片段中没有的信息或编号，不要写「以下」「综上」等套话。"
 )
 
 
@@ -223,8 +306,12 @@ def _count_rows(conn, group_id=None, keyword=None, sender_id=None,
 
 
 def _fetch_rows(conn, group_id=None, keyword=None, sender_id=None,
-                date_from=None, date_to=None, limit=100, offset=0):
-    """统一底层查询：系统提示过滤、JOIN 显示名、mid 数值倒序；offset 从最新往前跳过。"""
+                date_from=None, date_to=None, limit=100, offset=0,
+                asc=False, before_mid=None, after_mid=None):
+    """统一底层查询：系统提示过滤、JOIN 显示名、mid 数值排序；offset 从最新往前跳过。
+
+    默认取最新 N 条再翻转为时间正序；asc=True 直接按 mid 升序取最早的 N 条。
+    """
     name_expr = store.display_name_sql(conn)
     sql = (f"SELECT m.group_id, m.msg_key, m.time_str, m.content, m.sender_id, "
            f"{name_expr} AS display_name {store.MSG_FROM} "
@@ -245,10 +332,17 @@ def _fetch_rows(conn, group_id=None, keyword=None, sender_id=None,
     if date_to:
         sql += " AND m.time_str <= ?"
         params.append(date_to + "~")
-    sql += " ORDER BY CAST(m.msg_key AS INTEGER) DESC LIMIT ? OFFSET ?"
+    if before_mid is not None:
+        sql += " AND CAST(m.msg_key AS INTEGER) < ?"
+        params.append(int(before_mid))
+    if after_mid is not None:
+        sql += " AND CAST(m.msg_key AS INTEGER) > ?"
+        params.append(int(after_mid))
+    sql += (" ORDER BY CAST(m.msg_key AS INTEGER) "
+            + ("ASC" if asc else "DESC") + " LIMIT ? OFFSET ?")
     params.extend([int(limit), max(0, int(offset))])
-    # 取回的是最新 N 条，翻转成时间正序便于模型理解对话
-    return list(reversed(conn.execute(sql, params).fetchall()))
+    rows = conn.execute(sql, params).fetchall()
+    return rows if asc else list(reversed(rows))
 
 
 def _fetch_chunk_asc(conn, group_id, date_from, date_to, offset, limit):
@@ -297,17 +391,27 @@ def _fetch_fts(conn, keyword, group_id=None, date_from=None, date_to=None, limit
     return list(reversed(conn.execute(sql, params).fetchall()))
 
 
+_WEEKDAYS = ("周日", "周一", "周二", "周三", "周四", "周五", "周六")
+_TIME_DIMS = {"day", "month", "hour", "weekday"}
+
+
 def _stats_query(conn, args, groups):
     """全量 SQL 聚合统计，不占 EvidenceCollector 的逐条证据预算。"""
     d0, d1 = _date_range(args.get("date_from"), args.get("date_to"), MAX_STATS_DAYS)
     gid = str(args.get("group_id") or "").strip() or None
     if gid and gid not in groups:
         raise ToolError(f"无效的群 ID：{gid}")
+    sender_id = str(args.get("sender_id") or "").strip() or None
     by = str(args.get("by") or "sender").strip().lower()
-    if by not in ("sender", "day", "group"):
-        raise ToolError("by 只能是 sender / day / group")
+    if by not in ("sender", "day", "month", "group", "hour", "weekday"):
+        raise ToolError("by 只能是 sender / day / month / group / hour / weekday")
+    order = str(args.get("order") or "desc").strip().lower()
+    if order not in ("desc", "asc", "time_asc", "time_desc"):
+        raise ToolError("order 只能是 desc / asc / time_asc / time_desc")
+    if order in ("time_asc", "time_desc") and by not in _TIME_DIMS:
+        raise ToolError("time_asc / time_desc 只适用于 day / month / hour / weekday")
     try:
-        limit = max(1, min(int(args.get("limit") or 10), 30))
+        limit = max(1, min(int(args.get("limit") or 10), 100))
     except (TypeError, ValueError):
         limit = 10
     where = [store.NOT_SYS_SQL]
@@ -315,6 +419,9 @@ def _stats_query(conn, args, groups):
     if gid:
         where.append("m.group_id = ?")
         params.append(gid)
+    if sender_id:
+        where.append("m.sender_id = ?")
+        params.append(sender_id)
     if d0:
         where.append("m.time_str >= ?")
         params.append(d0)
@@ -323,33 +430,53 @@ def _stats_query(conn, args, groups):
         params.append(d1 + "~")
     w = " AND ".join(where)
     name_expr = store.display_name_sql(conn)
+    exprs = {
+        "sender": (name_expr, "发送者"),
+        "day": ("substr(m.time_str, 1, 10)", "日期"),
+        "month": ("substr(m.time_str, 1, 7)", "月份"),
+        "group": ("m.group_id", "群"),
+        "hour": ("substr(m.time_str, 12, 2)", "小时"),
+        "weekday": ("CAST(strftime('%w', substr(m.time_str, 1, 10)) AS INTEGER)", "星期"),
+    }
+    expr, label = exprs[by]
+    if by in _TIME_DIMS and order in ("time_asc", "time_desc"):
+        sort = "k " + ("ASC" if order == "time_asc" else "DESC")
+    elif order == "asc":
+        sort = "c ASC, k ASC"
+    else:
+        sort = "c DESC, k ASC"
     total = conn.execute(
         f"SELECT COUNT(*) AS c {store.MSG_FROM} WHERE {w}", params).fetchone()["c"]
-    if by == "sender":
-        expr, label, sort = name_expr, "发送者", "c DESC, k ASC"
-    elif by == "day":
-        expr, label, sort = "substr(m.time_str, 1, 10)", "日期", "c DESC, k DESC"
-    else:
-        expr, label, sort = "m.group_id", "群", "c DESC, k ASC"
     rows = conn.execute(
         f"SELECT {expr} AS k, COUNT(*) AS c {store.MSG_FROM} WHERE {w} "
         f"GROUP BY k ORDER BY {sort} LIMIT ?", params + [limit]).fetchall()
+    group_total = conn.execute(
+        f"SELECT COUNT(*) AS c FROM (SELECT 1 {store.MSG_FROM} WHERE {w} GROUP BY {expr})",
+        params).fetchone()["c"]
     scope = "全部群" if not gid else f"群「{groups[gid]}」"
+    who = "" if not sender_id else f"，发送者 uid={sender_id}"
     rng = f"{d0 or '最早'} ~ {d1 or '最新'}"
-    lines = [f"统计范围：{scope}，日期 {rng}，非系统消息共 {total} 条。",
-             f"按{label}排行（前 {limit}）："]
+    order_cn = {"desc": "按条数降序", "asc": "按条数升序",
+                "time_asc": "按时间从早到晚", "time_desc": "按时间从晚到早"}[order]
+    lines = [f"统计范围：{scope}{who}，日期 {rng}，非系统消息共 {total} 条。",
+             f"按{label}分组（{order_cn}，共 {group_total} 组，展示 {len(rows)} 组）："]
     for i, r in enumerate(rows, 1):
         k = r["k"]
         if by == "group":
             k = f"{groups.get(str(k), '未知群')}（{k}）"
+        elif by == "weekday":
+            try:
+                k = _WEEKDAYS[int(k)]
+            except (TypeError, ValueError):
+                k = "未知"
+        elif by == "hour":
+            k = f"{int(k):02d}:00" if k is not None and str(k).isdigit() else "未知"
         lines.append(f"{i}. {k}：{r['c']} 条")
     if not rows:
         lines.append("（该范围内没有非系统消息）")
     lines.append("注：以上仅为条数统计，不含消息内容，且「1. / 2.」是排名序号不是证据编号；"
-                 "若用户问的是讨论内容、观点、事件或「重要讨论」，请读取消息原文后再回答："
-                 "条数不多可用 query_messages / search_messages；"
-                 "条数超过逐条读取预算、且需要日报或总结全部内容时，必须调用 summarize_range "
-                 "做全量分块摘要，不能只读一部分就当成全部。")
+                 "需要消息内容时可用 query_messages / search_messages / get_context / "
+                 "summarize_range 读取原文。")
     return "\n".join(lines)
 
 
@@ -399,31 +526,21 @@ def _summarize_range(conn, args, groups, cfg, usage_out=None, collector=None, ca
             break
         blocks += 1
         t0, t1 = rows[0]["time_str"] or "", rows[-1]["time_str"] or ""
-        body_lines, used = [], 0
-        for r in rows:
-            line = f"{r['time_str'] or ''} | {r['display_name'] or '未知成员'}：{_clean_text(r['content'], 200)}"
+        body_lines, shown, used = [], [], 0
+        for idx, r in enumerate(rows, 1):
+            line = (f"⟨{idx}⟩ {r['time_str'] or ''} | "
+                    f"{r['display_name'] or '未知成员'}：{_clean_text(r['content'], 200)}")
             if used + len(line) > SUMMARIZE_BLOCK_CHARS:
                 body_lines.append("（本段消息过长，后面部分已截断）")
                 break
             body_lines.append(line)
+            shown.append((idx, r))
             used += len(line)
-        # 每段挑少量真实消息登记为可点击 [编号]，让日报里的引用能跳回原文
-        chunk_reps = []
-        if collector is not None:
-            # 段变大后按条数放宽代表消息数，避免单请求时 [编号] 引用过少
-            rep_k = min(12, max(SUMMARIZE_REP_PER_CHUNK, len(rows) // 12))
-            for r in _pick_representative_rows(rows, rep_k):
-                if collector.add(r, gname, r["display_name"]):
-                    c = collector.citations[-1]
-                    rep_line = f"[{c['n']}] {c['time']} | {c['sender']}：{c['text']}"
-                    chunk_reps.append(rep_line)
-                    rep_lines.append(rep_line)
         focus_line = f"重点关注：{focus}。\n" if focus else ""
-        rep_hint = ("本段可用于引用的真实消息 [编号]（可点击跳转，不要编造其他编号）：\n"
-                    + "\n".join(chunk_reps) + "\n") if chunk_reps else ""
         user_prompt = (f"以下是群「{gname}」{rng} 聊天记录的第 {i + 1}/{chunks} 段"
                        f"（第 {offset + 1}~{offset + len(rows)} 条 / 共 {total} 条）。\n"
-                       f"{focus_line}{rep_hint}请提炼本段要点：\n" + "\n".join(body_lines))
+                       f"{focus_line}请提炼本段要点，并用 ⟨编号⟩ 标出你挑选的最有代表价值的消息：\n"
+                       + "\n".join(body_lines))
         try:
             msg = ai_llm.chat_once(map_cfg, [
                 {"role": "system", "content": _SUMMARY_SYSTEM},
@@ -437,19 +554,226 @@ def _summarize_range(conn, args, groups, cfg, usage_out=None, collector=None, ca
             summary = f"（本段摘要失败：{e.message}）"
         except Exception as e:
             summary = f"（本段摘要失败：{e}）"
+        # 由模型从本段原文中自行挑选代表性消息；标记只在摘要阶段存在，
+        # 这里换成 EvidenceCollector 登记的全局 [编号]，保证每条引用都能点回真实消息
+        by_idx = dict(shown)
+        picked = []
+        for m in _REP_MARK_RE.finditer(summary):
+            k = int(m.group(1))
+            if k in by_idx and k not in picked:
+                picked.append(k)
+        if not picked and shown:
+            # 模型没给标记时按规则保底挑几条，避免日报完全没有可点击引用
+            fb = _pick_representative_rows([r for _, r in shown], min(3, len(shown)))
+            id_to_idx = {id(r): k for k, r in shown}
+            picked = [id_to_idx[id(r)] for r in fb if id(r) in id_to_idx]
+        local_to_global = {}
+        for k in picked[:SUMMARIZE_REP_MAX]:
+            r = by_idx[k]
+            if collector is not None and collector.add(r, gname, r["display_name"]):
+                c = collector.citations[-1]
+                local_to_global[k] = c["n"]
+                rep_line = f"[{c['n']}] {c['time']} | {c['sender']}：{c['text']}"
+                rep_lines.append(rep_line)
+        if local_to_global:
+            summary = _REP_MARK_RE.sub(
+                lambda m: (f"[{local_to_global[int(m.group(1))]}]"
+                           if int(m.group(1)) in local_to_global else ""),
+                summary)
+        else:
+            summary = _REP_MARK_RE.sub("", summary)
         lines.append(f"【第 {i + 1} 段：第 {offset + 1}~{offset + len(rows)} 条，{t0} ~ {t1}】")
         lines.append(summary)
     if rep_lines:
-        lines.append("可点击引用的真实代表性消息 [编号]（回答中只能引用下列编号，禁止编造）：\n"
+        lines.append("可点击引用的真实消息 [编号]（由模型从各段原文中挑选，回答中只能引用下列编号）：\n"
                      + "\n".join(rep_lines))
-    lines.append("注：以上为全量覆盖的分块摘要；回答中的 [编号] 必须来自上述真实消息，"
-                 "不得自行编造编号；如需更多引用可再用 query_messages / search_messages 读取原文；"
-                 "若用户要「群聊日报」，须按话题用卡片格式输出："
-                 "<日报> 话题：话题名 / HH:MM | 发送者 | 要点 [编号] / … </日报>，"
-                 "<日报> 内只能有话题行与卡片行，总条数/覆盖范围/概览/说明等非具体发言的内容"
-                 "一律写在 <日报> 外面按普通文字输出；"
-                 "卡片数量不得超过上述真实编号数量，宁可少写卡片，也不要编造编号或消息内容；"
-                 "同一话题内按时间从早到晚排序；回答时须写明覆盖范围（共多少条、覆盖了多少条）。")
+    lines.append("注：以上为分块摘要，[编号] 均来自上述真实消息，且由模型按信息价值自行挑选；"
+                 "如需更多引用可用 query_messages / search_messages / get_context 读取原文，"
+                 "回答时请写明覆盖范围。")
+    return "\n".join(lines)
+
+
+def _list_conversations(conn, args, groups):
+    """会话目录：名称搜索、类型过滤、按活跃/消息数/名称排序。"""
+    kw = (args.get("keyword") or "").strip()[:MAX_KEYWORD].lower()
+    kind = str(args.get("kind") or "").strip().lower()
+    if kind and kind not in ("group", "user"):
+        raise ToolError("kind 只能是 group / user")
+    sort = str(args.get("sort") or "active").strip().lower()
+    if sort not in ("active", "messages", "name"):
+        raise ToolError("sort 只能是 active / messages / name")
+    try:
+        limit = max(1, min(int(args.get("limit") or 40), 100))
+    except (TypeError, ValueError):
+        limit = 40
+    cnts = dict(conn.execute(
+        f"SELECT m.group_id, COUNT(*) AS c FROM messages m "
+        f"WHERE {store.NOT_SYS_SQL} GROUP BY m.group_id").fetchall())
+    rows = [r for r in store.list_groups(conn)
+            if (not kind or (r["kind"] or "group") == kind)
+            and (not kw or kw in str(r["name"] or "").lower())]
+    if sort == "messages":
+        rows.sort(key=lambda r: -(cnts.get(r["group_id"], 0)))
+    elif sort == "name":
+        rows.sort(key=lambda r: str(r["name"] or ""))
+    total = len(rows)
+    rows = rows[:limit]
+    lines = [f"本地会话共 {total} 个，展示 {len(rows)} 个（消息数为非系统消息）："]
+    for r in rows:
+        kind_cn = "单聊" if (r["kind"] or "group") == "user" else "群聊"
+        try:
+            last_str = (datetime.fromtimestamp(float(r["last_msg_at"] or 0))
+                        .strftime("%Y-%m-%d") if r["last_msg_at"] else "无")
+        except (TypeError, ValueError, OSError, OverflowError):
+            last_str = "无"
+        lines.append(
+            f"- {r['group_id']} | {r['name']} | {kind_cn} | "
+            f"非系统消息 {cnts.get(r['group_id'], 0)} 条"
+            + (f" | 成员 {r['member_count']} 人" if r["member_count"] else "")
+            + f" | 最后活跃 {last_str}")
+    if not rows:
+        lines.append("（没有符合条件的会话）")
+    return "\n".join(lines)
+
+
+def _list_members(conn, args, groups):
+    """某群发言人目录：uid、显示名、微博昵称、备注与发言条数。"""
+    gid = str(args.get("group_id") or "").strip()
+    if not gid or gid not in groups:
+        raise ToolError(f"无效的群 ID：{gid or '空'}")
+    kw = (args.get("keyword") or "").strip()[:MAX_KEYWORD].lower()
+    try:
+        limit = max(1, min(int(args.get("limit") or 50), 100))
+    except (TypeError, ValueError):
+        limit = 50
+    rows = conn.execute(
+        f"SELECT m.sender_id AS uid, {store.display_name_sql(conn)} AS name, "
+        "MAX(u.screen_name) AS screen_name, MAX(u.remark) AS remark, "
+        f"COUNT(*) AS cnt {store.MSG_FROM} "
+        f"WHERE m.group_id = ? AND {store.NOT_SYS_SQL} "
+        "AND m.sender_id IS NOT NULL AND m.sender_id <> '' "
+        "GROUP BY m.sender_id ORDER BY cnt DESC, m.sender_id",
+        (gid,)).fetchall()
+    if kw:
+        rows = [r for r in rows if any(
+            kw in str(v or "").lower()
+            for v in (r["name"], r["screen_name"], r["remark"], r["uid"]))]
+    total = len(rows)
+    rows = rows[:limit]
+    lines = [f"群「{groups[gid]}」共 {total} 位发言人（按非系统消息条数倒序，展示 {len(rows)} 位）："]
+    for r in rows:
+        lines.append(
+            f"- uid={r['uid']} | {r['name']} | 微博昵称={r['screen_name'] or '无'}"
+            f" | 备注={r['remark'] or '无'} | 发言 {r['cnt']} 条")
+    if not rows:
+        lines.append("（没有符合条件的发言人）")
+    return "\n".join(lines)
+
+
+def _get_context(conn, args, groups, collector):
+    """按 mid 或时间定位锚点，读取前后各 around 条并登记可点击 [编号]。"""
+    gid = str(args.get("group_id") or "").strip()
+    if not gid or gid not in groups:
+        raise ToolError(f"无效的群 ID：{gid or '空'}")
+    mid = str(args.get("mid") or "").strip()
+    at = str(args.get("time_str") or "").strip()
+    if not mid and not at:
+        raise ToolError("请提供 mid 或 time_str 之一")
+    try:
+        around = max(1, min(int(args.get("around") or 8), 30))
+    except (TypeError, ValueError):
+        around = 8
+    where = [store.NOT_SYS_SQL, "m.group_id = ?"]
+    params = [gid]
+    if mid:
+        try:
+            amid = int(mid)
+        except ValueError:
+            raise ToolError("mid 应为数字消息 ID")
+        where.append("CAST(m.msg_key AS INTEGER) = ?")
+        params.append(amid)
+        order = "ASC"
+    else:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?", at):
+            raise ToolError("time_str 格式应为 YYYY-MM-DD 或 YYYY-MM-DD HH:MM")
+        at = at.replace("T", " ")
+        where.append("m.time_str >= ?")
+        params.append(at)
+        order = "ASC"
+    anchor = conn.execute(
+        f"SELECT m.msg_key, m.time_str {store.MSG_FROM} "
+        f"WHERE {' AND '.join(where)} ORDER BY CAST(m.msg_key AS INTEGER) {order} LIMIT 1",
+        params).fetchone()
+    if not anchor:
+        return f"群「{groups[gid]}」中未定位到锚点消息（{mid or at}）。"
+    amid = int(anchor["msg_key"])
+    before = _fetch_rows(conn, group_id=gid, limit=around, before_mid=amid)
+    after = _fetch_rows(conn, group_id=gid, limit=around, after_mid=amid, asc=True)
+    target = _fetch_rows(conn, group_id=gid, limit=1, before_mid=amid + 1, after_mid=amid - 1)
+    rows = before + target + after
+    gname = groups[gid]
+    start = len(collector.citations)
+    trunc = collector.truncated
+    for r in rows:
+        collector.add(r, gname, r["display_name"])
+    n = len(collector.citations) - start
+    if n == 0:
+        return "本次提问的逐条证据预算已用完，请直接基于已有证据回答。"
+    body = "\n".join(
+        f"[{c['n']}] {c['time']} | {c['sender']}：{c['text']}"
+        for c in collector.citations[start:])
+    out = (f"锚点 mid={amid}（{anchor['time_str'] or ''}）前后各最多 {around} 条非系统消息，"
+           f"实际返回 {n} 条，编号 [{start + 1}]..[{len(collector.citations)}]：\n{body}")
+    if collector.truncated and not trunc:
+        out += "\n注意：已达本次提问的证据预算，部分上下文未展示，回答时请说明覆盖范围。"
+    return out
+
+
+_MEDIA_LABELS = {1: "图片", 5: "文件", 10: "视频", 15: "动画表情",
+                 13: "链接卡片", 14: "链接卡片", 17: "链接卡片"}
+
+
+def _media_stats(conn, args, groups):
+    """按群/日期/发送者统计内容类型分布与占比，不返回正文与本地路径。"""
+    d0, d1 = _date_range(args.get("date_from"), args.get("date_to"), MAX_STATS_DAYS)
+    gid = str(args.get("group_id") or "").strip() or None
+    if gid and gid not in groups:
+        raise ToolError(f"无效的群 ID：{gid}")
+    sender_id = str(args.get("sender_id") or "").strip() or None
+    where = [store.NOT_SYS_SQL]
+    params = []
+    if gid:
+        where.append("m.group_id = ?")
+        params.append(gid)
+    if sender_id:
+        where.append("m.sender_id = ?")
+        params.append(sender_id)
+    if d0:
+        where.append("m.time_str >= ?")
+        params.append(d0)
+    if d1:
+        where.append("m.time_str <= ?")
+        params.append(d1 + "~")
+    w = " AND ".join(where)
+    rows = conn.execute(
+        f"SELECT COALESCE(m.media_type, 0) AS mt, COUNT(*) AS c FROM messages m "
+        f"WHERE {w} GROUP BY mt ORDER BY c DESC", params).fetchall()
+    total = sum(r["c"] for r in rows)
+    link_cnt = conn.execute(
+        f"SELECT COUNT(*) AS c FROM messages m WHERE {w} "
+        "AND (m.content LIKE '%http%' OR m.content LIKE '%t.cn%')", params).fetchone()["c"]
+    scope = "全部群" if not gid else f"群「{groups[gid]}」"
+    who = "" if not sender_id else f"，发送者 uid={sender_id}"
+    rng = f"{d0 or '最早'} ~ {d1 or '最新'}"
+    lines = [f"统计范围：{scope}{who}，日期 {rng}，非系统消息共 {total} 条。",
+             "内容类型分布："]
+    for r in rows:
+        mt, c = int(r["mt"]), r["c"]
+        label = "纯文本" if mt == 0 else _MEDIA_LABELS.get(mt, f"其他媒体({mt})")
+        lines.append(f"- {label}：{c} 条（{c * 100.0 / total:.1f}%）" if total else f"- {label}：{c} 条")
+    lines.append(f"- 含链接的消息（正文含 http / t.cn，可与上方重叠）：{link_cnt} 条"
+                 + (f"（{link_cnt * 100.0 / total:.1f}%）" if total else ""))
+    lines.append("注：以上仅统计条数与占比，不含消息正文与本地文件路径。")
     return "\n".join(lines)
 
 
@@ -459,6 +783,14 @@ def run_tool(conn, name, args, collector, cfg, usage_out=None, cancel=None):
     groups = _valid_groups(conn)
     if name == "message_stats":
         return _stats_query(conn, args, groups)
+    if name == "list_conversations":
+        return _list_conversations(conn, args, groups)
+    if name == "list_members":
+        return _list_members(conn, args, groups)
+    if name == "media_stats":
+        return _media_stats(conn, args, groups)
+    if name == "get_context":
+        return _get_context(conn, args, groups, collector)
     if name == "summarize_range":
         return _summarize_range(conn, args, groups, cfg, usage_out, collector, cancel)
     d0, d1 = _date_range(args.get("date_from"), args.get("date_to"))

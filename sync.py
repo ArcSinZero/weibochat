@@ -33,10 +33,10 @@ from store import (NOT_SYS_SQL, _preview, get_conn, get_sync,  # noqa: E402
 
 USER_DATA = ROOT / "user_data"
 CHAT_URL = "https://api.weibo.com/chat"
-PAGE_SIZE = 20          # 每页拉取条数——完全对齐网页版浏览（实测网页版翻页 count=20）
+PAGE_SIZE = 50          # 每页拉取条数（接口实测 count=50 返回 50 条；原 20 为对齐网页版翻页节奏）
 PAGE_DELAY = 1.0        # 每页基准间隔：模拟人快速浏览网页版的节奏（约 1s 翻一页）
 PAGE_DELAY_RANGE = (0.8, 1.6)   # 每页实际间隔在此区间随机抖动，避免机械节奏
-MAX_PAGES_PER_GROUP = 100  # 单次运行单群页数上限（100×20=2000 条，与原 40×50 等量，保险丝）
+MAX_PAGES_PER_GROUP = 40   # 单次运行单群页数上限（40×50=2000 条，与原 100×20 等量，保险丝）
 RECENT_DAYS = 7         # 第一阶段：只拉最近 7 天，让界面尽快可用
 TARGET_DAYS = 180       # 第二阶段：补齐最近 180 天
 
@@ -336,6 +336,7 @@ def save_dm_page(conn, conv_id, msgs):
     oldest = newest = None
     newest_ts, newest_text = 0, ""
     newest_recall = newest_type = newest_uid = None
+    newest_extra = None
 
     for m in msgs:
         r = parse_dm_message(conv_id, m)
@@ -357,6 +358,7 @@ def save_dm_page(conn, conv_id, msgs):
         if newest is None or v > newest:
             newest, newest_ts, newest_text = v, r["ts"], r["content"]
             newest_recall, newest_type, newest_uid = r["recall"], r["type"], r["uid"]
+            newest_extra = r["extra"]
 
     if users:
         upsert_users(conn, [{"uid": k, "screen_name": v} for k, v in users.items()],
@@ -365,7 +367,7 @@ def save_dm_page(conn, conv_id, msgs):
 
     if newest:
         touch_group_last(conn, str(conv_id), str(newest), newest_ts, newest_text,
-                         system=is_system_row(newest_recall, newest_type, newest_uid))
+                         system=is_system_row(newest_recall, newest_type, newest_uid, newest_extra))
     return new, oldest, newest
 
 
@@ -379,6 +381,7 @@ def save_page(conn, gid, msgs):
     oldest = newest = None
     newest_ts, newest_text = 0, ""
     newest_recall = newest_type = newest_uid = None
+    newest_extra = None
 
     for m in msgs:
         r = parse_message(gid, m)
@@ -402,6 +405,7 @@ def save_page(conn, gid, msgs):
         if newest is None or v > newest:
             newest, newest_ts, newest_text = v, r["ts"], r["content"]
             newest_recall, newest_type, newest_uid = r["recall"], r["type"], r["uid"]
+            newest_extra = r["extra"]
 
     if users:
         upsert_users(conn, [{"uid": k, "screen_name": v} for k, v in users.items()],
@@ -412,7 +416,7 @@ def save_page(conn, gid, msgs):
 
     if newest:
         touch_group_last(conn, str(gid), str(newest), newest_ts, newest_text,
-                         system=is_system_row(newest_recall, newest_type, newest_uid))
+                         system=is_system_row(newest_recall, newest_type, newest_uid, newest_extra))
     return new, oldest, newest
 
 

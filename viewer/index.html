@@ -200,7 +200,8 @@
   .ai-set-row input, .ai-set-row select { padding: 5px 8px; border: 1px solid var(--border);
                                           border-radius: 6px; background: var(--bg);
                                           color: var(--text); font: inherit; font-size: 12.5px; }
-  #aiBaseUrl { width: 300px; } #aiModel { width: 160px; } #aiKey { width: 240px; }
+  #aiBaseUrlPreset { width: 110px; } #aiBaseUrl { width: 280px; }
+  #aiModel { width: 160px; } #aiKey { width: 240px; }
   .ai-set-msg { font-size: 11.5px; color: var(--muted); margin-top: 6px; min-height: 16px; }
 
   /* 侧栏 */
@@ -738,7 +739,7 @@
   .ext-link:hover { color: var(--accent); }
   /* —— 链接预览卡片（整条消息只有一个链接时异步展开）——
      先按普通链接渲染，预览拉取成功后由 JS 把气泡内容换成卡片。 */
-  .link-preview { display: flex; width: 268px; max-width: 100%; gap: 9px; padding: 2px;
+  .link-preview { display: flex; width: 300px; max-width: 100%; gap: 9px; padding: 2px;
                   cursor: pointer; text-align: left; position: relative; }
   .link-preview:hover .lp-title { color: var(--accent); }
   .lp-thumb { flex: 0 0 54px; width: 54px; height: 54px; border-radius: 6px;
@@ -1495,7 +1496,7 @@ try {
         <span class="set-name">群标识播报</span></label>
       <label class="set-row" title="恭喜 xx 升级至 LV6"><input type="checkbox" data-sys="level" onchange="onSysToggle(this)">
         <span class="set-name">升级信息</span></label>
-      <label class="set-row" title="收到红包消息，请在手机上查看 / xx 成为运气王"><input type="checkbox" data-sys="redpacket" onchange="onSysToggle(this)">
+      <label class="set-row" title="收到/发出红包消息、xx 领取了你的红包、@xx 是本轮最佳手气、xx 成为运气王"><input type="checkbox" data-sys="redpacket" onchange="onSysToggle(this)">
         <span class="set-name">红包提示</span></label>
       <label class="set-row" title="空降本群、成就解锁、社区规范"><input type="checkbox" data-sys="other" onchange="onSysToggle(this)">
         <span class="set-name">其他官方提示</span></label>
@@ -1508,7 +1509,8 @@ try {
     </div>
     <div class="ai-set-row">
       <label for="aiBaseUrl">接口地址</label>
-      <input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1">
+      <select id="aiBaseUrlPreset" onchange="onAiBaseUrlPreset(this)" title="选择常用接口地址，也可在右侧直接输入任意 OpenAI 兼容地址"></select>
+      <input type="text" id="aiBaseUrl" oninput="onAiBaseUrlInput()" placeholder="https://api.deepseek.com/v1">
     </div>
     <div class="ai-set-row">
       <label for="aiKey">API Key</label>
@@ -1517,18 +1519,13 @@ try {
     </div>
     <div class="ai-set-row">
       <label for="aiModel">模型名</label>
-      <input type="text" id="aiModel" placeholder="deepseek-chat">
+      <input type="text" id="aiModel" oninput="onAiModelInput()" placeholder="deepseek-chat">
       <span style="font-size:11.5px;color:var(--muted)">需支持工具调用（tools）</span>
     </div>
     <div class="ai-set-row">
       <label for="aiThinking">思考强度</label>
-      <select id="aiThinking" title="仅硅基流动 Qwen3 / GLM-Z1 / DeepSeek-R1 等思考模型有效">
-        <option value="off">关闭（最快）</option>
-        <option value="low">轻 · 512 tokens</option>
-        <option value="medium">中 · 1024 tokens</option>
-        <option value="high">深 · 2048 tokens</option>
-      </select>
-      <span style="font-size:11.5px;color:var(--muted)">仅硅基流动思考模型有效；开启更准但更慢</span>
+      <select id="aiThinking" title="按当前服务商与模型自动显示支持档位"></select>
+      <span id="aiThinkingNote" style="font-size:11.5px;color:var(--muted)"></span>
     </div>
     <div class="ai-set-row">
       <label>安全上限</label>
@@ -1656,6 +1653,7 @@ async function checkAuth() {
 }
 
 function showAuth(title) {
+  if (!loggedIn) return;   // 幂等：SSE 广播与 401 响应可能同时到达，只拉一次二维码
   loggedIn = false;
   $('authTitle').textContent = title || '扫码登录';
   $('authMask').style.display = 'flex';
@@ -2780,6 +2778,12 @@ function connectStream() {
       onPushMessage(d);
     } else if (d.kind === 'recall') {
       onPushRecall(d);
+    } else if (d.kind === 'login_expired') {
+      setRt('off', '登录已失效');
+      showAuth(d.reason || '登录已失效，请重新扫码');
+    } else if (d.kind === 'logout') {
+      setRt('off', '未登录');
+      showAuth('已退出登录，请重新扫码');
     }
   };
 }
@@ -2787,6 +2791,38 @@ function connectStream() {
 function isNearBottom() {
   const b = $('msgs');
   return b.scrollHeight - b.scrollTop - b.clientHeight < 140;
+}
+
+/* —— 排版增高时的滚动锚定：内容只往上走，不往下跑 ——
+   OG 卡片异步展开、气泡宽度重算等都会让行高变大；如果只改 DOM 不补
+   scrollTop，视口里的内容就会被往下推（打开聊天窗口时最明显）。
+   贴底时补到新底部：老消息向上顶，最新消息始终钉在底部；
+   正在翻历史时以视口顶部第一个可见元素为锚，保持正在读的消息不动。 */
+function keepChatScrollUp(fn) {
+  const box = $('msgs');
+  if (!box) return fn && fn();
+  const wasBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  const boxTop = box.getBoundingClientRect().top;
+  const relTop = el => el.getBoundingClientRect().top - boxTop;
+  let anchor = null, anchorRel = 0;
+  if (!wasBottom) {
+    // 只锚「顶部在视口内」的第一条：若锚到只露出下半截的那条，
+    // 它自己变高时顶部不动，反而会把下面的内容往下推。
+    for (const el of box.children) {
+      const rt = relTop(el);
+      if (rt >= 0) { anchor = el; anchorRel = rt; break; }
+    }
+  }
+  const prevTop = box.scrollTop, prevH = box.scrollHeight;
+  const r = fn ? fn() : undefined;
+  if (wasBottom) {
+    box.scrollTop = box.scrollHeight;
+  } else if (anchor && anchor.isConnected) {
+    box.scrollTop += relTop(anchor) - anchorRel;
+  } else {
+    box.scrollTop = prevTop + (box.scrollHeight - prevH);
+  }
+  return r;
 }
 
 /* —— 昵称搜索（文本输入 + 补全） ——
@@ -3113,8 +3149,10 @@ function upgradeRow(m) {
   tmp.innerHTML = rowHtml(m, msgMeta(m), row.classList.contains('cont'), '');
   const nr = tmp.firstElementChild;
   if (!nr) return false;
-  row.replaceWith(nr);
-  if (nr.querySelector('.link-preview')) breakLinkCardGroup(nr);
+  keepChatScrollUp(() => {
+    row.replaceWith(nr);
+    if (nr.querySelector('.link-preview')) breakLinkCardGroup(nr);
+  });
   return true;
 }
 
@@ -3448,8 +3486,11 @@ async function fillLinkCard(row) {
   } catch (e) { return; }   // 拉取失败：保持原链接
   if (!d || !d.ok || !row.isConnected) return;
   // 与首帧直出共用同一套卡片 HTML，右键/点击/缩略图降级行为一致
-  bubble.innerHTML = linkCardHtml(d, origUrl);   // 点击由卡片内联 lpCardClick 处理
-  breakLinkCardGroup(row);                       // 展开成 OG 卡片后，从连发组里拆出来
+  // 卡片比纯链接高，替换时补滚动位置，避免把视口里的内容往下推
+  keepChatScrollUp(() => {
+    bubble.innerHTML = linkCardHtml(d, origUrl);   // 点击由卡片内联 lpCardClick 处理
+    breakLinkCardGroup(row);                       // 展开成 OG 卡片后，从连发组里拆出来
+  });
 }
 
 /* 把一行从 .cont 拆成 .grp-start：恢复头像与发送者名，
@@ -3701,7 +3742,8 @@ function msgMeta(m, kw) {
 function sysCategory(m) {
   const c = m.content || '';
   if (m.type === 344 || /撤回了一条消息|撤回了一条成员消息/.test(c)) return 'recall';
-  if (/收到红包消息|运气王/.test(c)) return 'redpacket';               // 收到红包 / 运气王播报
+  // 红包播报：收到/发出红包、xxx 领取了你的红包、@xxx 是本轮最佳手气、xxx 成为运气王
+  if (/收到红包消息|发出红包消息|领取了你的红包|最佳手气|运气王/.test(c)) return 'redpacket';
   if (/谨防诈骗|诈骗|反诈/.test(c)) return 'fraud';                    // 官方机器人防诈公告
   if (/升级至|升级到|升级为|等级提升|LV\s*\d/i.test(c)) return 'level';  // 恭喜 xx 升级至 LV6
   if (/标识/.test(c)) return 'badge';                                 // 早鸟/百灵/夜猫/锦鲤/龙王等群标识播报
@@ -4289,6 +4331,9 @@ function render(msgs, kw, mode) {
    组内最宽的那条的宽度，整块左右边缘对齐。
    图片是懒加载的，onload 后会再校准一次（onChatImg）。 */
 function unifyBubbleWidths() {
+  keepChatScrollUp(_unifyBubbleWidthsImpl);
+}
+function _unifyBubbleWidthsImpl() {
   const rows = Array.from(document.querySelectorAll('#msgs .msg-row'));
   for (let i = 0; i < rows.length; ) {
     let j = i + 1;
@@ -4472,6 +4517,7 @@ async function doLogout(wipe) {
     const d = await r.json().catch(() => ({}));
     if (!d.ok) throw new Error(d.error || '操作失败');
     toast(wipe ? '已登出并清理本机数据' : '已退出登录');
+    loggedIn = false;   // 自己马上 reload，别被自己的 logout 广播重复拉一次二维码
     setTimeout(() => location.reload(), 700);
   } catch (e) {
     btn.disabled = false;
@@ -6080,20 +6126,107 @@ function fillAiForm(c) {
     sel.appendChild(o);
   });
   sel.value = c.provider || 'deepseek';
+  fillAiBaseUrlPresets(c);
   $('aiBaseUrl').value = c.base_url || '';
+  onAiBaseUrlInput();
   $('aiModel').value = c.model || '';
   $('aiKey').value = '';
   $('aiKeyStatus').textContent = c.has_key ? `已保存密钥（尾号 ${c.key_tail || '****'}）` : '尚未保存密钥';
   $('aiMaxMessages').value = c.max_messages_per_ask || 500;
   $('aiMaxSteps').value = c.max_steps || 10;
   $('aiCallsPerMin').value = c.max_calls_per_min || 10;
-  $('aiThinking').value = c.thinking_level || 'off';
+  renderThinkingOptions(c.thinking);
+  scheduleThinkingRefresh();
+}
+
+/* 思考档位由后端按「服务商地址 + 模型名」下发，避免前后端两份清单漂移 */
+let _thinkingTimer = null;
+let _thinkingSeq = 0;
+
+function renderThinkingOptions(t) {
+  const sel = $('aiThinking');
+  if (!sel || !t || !t.options) return;
+  sel.innerHTML = '';
+  t.options.forEach(o => {
+    const el = document.createElement('option');
+    el.value = o.value; el.textContent = o.label;
+    sel.appendChild(el);
+  });
+  sel.value = t.level || (t.options[0] && t.options[0].value) || 'off';
+  const note = $('aiThinkingNote');
+  if (note) note.textContent = t.note || '';
+}
+
+function scheduleThinkingRefresh() {
+  if (_thinkingTimer) clearTimeout(_thinkingTimer);
+  _thinkingTimer = setTimeout(() => { _thinkingTimer = null; refreshThinkingOptions(); }, 200);
+}
+
+async function refreshThinkingOptions() {
+  const seq = ++_thinkingSeq;
+  try {
+    const r = await (await fetch('/api/ai/thinking', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        base_url: $('aiBaseUrl').value.trim(),
+        model: $('aiModel').value.trim(),
+        thinking_level: $('aiThinking').value || 'off',
+      })
+    })).json();
+    if (seq !== _thinkingSeq || !r.ok) return;
+    renderThinkingOptions(r.thinking);
+  } catch (e) { /* 离线时保留上一次的选项 */ }
+}
+
+/* 接口地址下拉选项直接取自后端 PROVIDERS，避免前后端两份常用地址漂移。 */
+function fillAiBaseUrlPresets(c) {
+  const sel = $('aiBaseUrlPreset');
+  sel.innerHTML = '';
+  Object.values(c.providers || {}).forEach(v => {
+    const url = String(v.base_url || '').trim();
+    if (!url) return;
+    const o = document.createElement('option');
+    o.value = url; o.textContent = v.label || url;
+    sel.appendChild(o);
+  });
+  const custom = document.createElement('option');
+  custom.value = '__custom__'; custom.textContent = '自定义…';
+  sel.appendChild(custom);
+}
+
+function onAiBaseUrlPreset(sel) {
+  if (sel.value === '__custom__') {
+    $('aiBaseUrl').focus();   // 保留当前地址，方便在已有地址上直接改
+    return;
+  }
+  $('aiBaseUrl').value = sel.value;
+  onAiBaseUrlInput();
+}
+
+function onAiBaseUrlInput() {
+  const sel = $('aiBaseUrlPreset');
+  if (!sel) return;
+  const cur = ($('aiBaseUrl').value || '').trim().replace(/\/+$/, '').toLowerCase();
+  let matched = '__custom__';
+  for (const o of sel.options) {
+    if (o.value !== '__custom__' && o.value.replace(/\/+$/, '').toLowerCase() === cur) {
+      matched = o.value;
+      break;
+    }
+  }
+  sel.value = matched;
+  scheduleThinkingRefresh();
+}
+
+function onAiModelInput() {
+  scheduleThinkingRefresh();
 }
 
 function onAiProvider(sel) {
   const p = (aiCfg && aiCfg.providers && aiCfg.providers[sel.value]) || {};
   if (p.base_url !== undefined) $('aiBaseUrl').value = p.base_url || '';
   if (p.model !== undefined) $('aiModel').value = p.model || '';
+  onAiBaseUrlInput();
 }
 
 function toggleAiKey() {

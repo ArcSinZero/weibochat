@@ -166,7 +166,7 @@ http://127.0.0.1:8765/
 这是代码量最大的模块，包含：
 
 - `SyncManager`：后台同步任务、进度、停止、结果状态；按会话统计本轮新入库条数（`written`）与当前会话（`current_gid`），供前端边补边刷。
-- `Hub`：SSE 订阅者管理与消息广播。
+- `Hub`：SSE 订阅者管理与消息广播；后台任一环节判定 `LoginRequired` 时经 `notify_login_expired()` 幂等停掉同步 / 推送 / 对账并广播 `login_expired`，前端自动弹出扫码登录，扫码成功后复位。
 - 登录、同步、实时推送、撤回对账、链接预览、发送消息、剪贴板、图片保存 / 复制、登出等业务函数。
 - `Handler`：本地 HTTP 路由、静态资源、媒体流、SSE、AI 流式问答与文件操作。
 
@@ -206,7 +206,7 @@ http://127.0.0.1:8765/
 
 同步机制：
 
-- 每页 20 条，和微博网页版翻页方式一致。
+- 每页 50 条（接口实测支持；早期为对齐微博网页版翻页节奏设为 20 条，现减少翻页请求数）。
 - 页面请求之间带随机间隔，避免机械高频请求。
 - 会话同时包含群聊和单聊；根据会话 ID 形态区分类型。
 - 支持直接 HTTP 后端和 Playwright 页面后端。
@@ -263,12 +263,16 @@ http://127.0.0.1:8765/
 
 右侧「聊天助手」是 BYOK（自带 API Key）的只读分析 Agent，零新增第三方依赖：
 
-- `ai_llm.py`：OpenAI 兼容 Chat Completions 客户端，预设 DeepSeek / 通义千问 / Kimi / OpenAI / OpenRouter 与自定义地址；统一流式 SSE、工具调用与错误文案；连接测试会探测模型是否支持 tools。`thinking_level` 支持 off / low(512) / medium(1024) / high(2048)，仅对 SiliconFlow 的 Qwen3 / GLM-Z1 / DeepSeek-R1 等思考模型附加 `enable_thinking` / `thinking_budget`。
-- `ai_tools.py`：仅四个白名单只读工具，全部参数化 SQL，复用 `store.NOT_SYS_SQL` 与前端同一套昵称口径：
+- `ai_llm.py`：OpenAI 兼容 Chat Completions 客户端，预设 DeepSeek / 通义千问 / Kimi / OpenAI / OpenRouter 与自定义地址；统一流式 SSE、工具调用与错误文案；连接测试会探测模型是否支持 tools。`thinking_level` 采用抽象档位 off / low / medium / high，由 `thinking_capability()` 按「接口域名 + 模型名」映射到各平台实际参数（如硅基流动 Qwen3 的 `enable_thinking` + `thinking_budget`、DeepSeek / 智谱 / OpenAI 的 `reasoning_effort` 等），设置页下拉选项也随之动态变化；切换模型时不支持的档位会自动收敛。
+- `ai_tools.py`：仅八个白名单只读工具，全部参数化 SQL，复用 `store.NOT_SYS_SQL` 与前端同一套昵称口径，不返回本地文件路径、凭证或同步游标：
   - `query_messages`：按群 / 日期 / 发送者 / 关键词读取原文，支持 `offset` 分页续读；
   - `search_messages`：关键词跨群或群内检索；
-  - `message_stats`：SQL 全量精确统计条数与排行，不受逐条读取上限影响；
-  - `summarize_range`：对范围内全部非系统消息做分块摘要（≤300 条一次，超过按 300 条一段、最多 10 段 = 3000 条），并为每段登记真实代表消息作为可点击 `[编号]`。
+  - `get_context`：按消息 mid 或时间定位锚点并读取前后上下文，登记真实可点击 `[编号]`；
+  - `message_stats`：SQL 全量精确统计条数与分组，支持按人 / 天 / 月 / 群 / 小时 / 星期、`sender_id` 指定单人及时间升/降序，不受逐条读取上限影响；
+  - `list_conversations`：会话目录（名称搜索、群聊/单聊过滤、按活跃/消息数/名称排序）；
+  - `list_members`：群内发言人目录（uid、显示名、微博昵称、备注、发言数）；
+  - `media_stats`：按群 / 日期 / 发送者统计纯文本、图片、视频、表情、文件、链接卡片与含链接消息占比；
+  - `summarize_range`：对范围内全部非系统消息做分块摘要（≤300 条一次，超过按 300 条一段、最多 10 段 = 3000 条），由模型按信息价值自行挑选代表消息并登记为可点击 `[编号]`（每段最多 12 条，未标注时程序保底）。
 - `ai_agent.py`：注入本机日期与回答规则，编排多轮工具调用，流式输出 `status` / `tool` / `reasoning` / `delta` / `citations` / `done` / `error` 事件；回答完成后按真实消息核对引用、剔除无依据的 `[编号]` 并重排为连续 `[1]…[N]`；历史问答保存在 `ai_sessions` / `ai_turns`，支持查看、单条删除与清空。
 
 默认安全上限：`max_messages_per_ask=500`、`max_context_chars=24000`、`max_steps=10`、`max_calls_per_min=10`、`temperature=0.3`、`max_tokens=1200`、`thinking_level=off`。客户端单次模型请求读超时 120 秒（连接超时 10 秒，测试连接 20 秒）；这是本机客户端等待响应的时间，不是模型服务返回的固定限制。图片、媒体文件和登录凭据不会发送给 AI。
@@ -442,10 +446,15 @@ APP_VERSION = "1.3.0"
 
 ### 聊天助手相关改动
 
-- 模型只能调用 `ai_tools.py` 里的四个白名单只读工具，不接受模型传入任意 SQL；
+- 模型只能调用 `ai_tools.py` 里的八个白名单只读工具，不接受模型传入任意 SQL；
 - 回答中的 `[编号]` 必须能对应真实消息，后端有一层核对、剔除编造与连续重排，前端再把真实编号渲染为可点击引用；
-- 群聊日报等需要大范围覆盖的问题应走 `summarize_range`，并如实说明覆盖范围；
+- 群聊日报等需要大范围覆盖的问题可使用 `summarize_range`，并如实说明覆盖范围；
 - 本机测试请通过 `WB_DATA_DIR` 指向临时目录，避免污染真实 `data/chat.db` 与 `data/ai_config.dat`。
+
+### 运行日志与回归测试
+
+- 桌面程序以 `console=False` 打包，启动后所有 `print` 输出与关键异常栈写入 `data/app.log`（1MB × 3 轮转，不记聊天正文与凭证）；排查异常先看该文件，更新器日志另在 `temp/updater.log`。
+- 核心逻辑配有最小回归测试（仅标准库，无需安装额外依赖）：`python -m unittest discover -s tests -v`。改动系统提示判定、更新检查、更新器或前端提示分类后建议先跑一遍。
 
 ### 安全边界
 

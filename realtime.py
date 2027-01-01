@@ -122,10 +122,12 @@ def self_uid(cookies) -> str | None:
 class Realtime:
     """CometD 客户端：默认 WebSocket，失败降级长轮询；每帧通过 on_event 交出去。"""
 
-    def __init__(self, client: WeiboClient, on_event=None, on_status=None):
+    def __init__(self, client: WeiboClient, on_event=None, on_status=None,
+                 on_login_expired=None):
         self.client = client
         self.on_event = on_event or (lambda payload: None)
         self.on_status = on_status or (lambda state: None)
+        self.on_login_expired = on_login_expired
         # 独立 session（自己的超时/证书策略），但共享同一个 cookie jar，
         # 这样服务端刷新的 cookie 仍然会加密写回 cookies.dat
         self.s = requests.Session()
@@ -203,6 +205,13 @@ class Realtime:
                 print(f"[realtime] 登录态失效：{e}", flush=True)
                 self.cid = None
                 self._close_ws()
+                if self.on_login_expired is not None:
+                    # 上层统一停推送 + 广播给界面，不必再每 30 秒空转重试
+                    try:
+                        self.on_login_expired(str(e))
+                    except Exception:
+                        pass
+                    return
                 self._sleep(30)
             except Exception as e:
                 self._set(connected=False, error=f"{type(e).__name__}: {str(e)[:120]}")

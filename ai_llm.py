@@ -29,6 +29,11 @@ PROVIDERS = {
         "base_url": "https://api.moonshot.cn/v1",
         "model": "moonshot-v1-8k",
     },
+    "siliconflow": {
+        "label": "硅基流动",
+        "base_url": "https://api.siliconflow.cn/v1",
+        "model": "Qwen/Qwen3.5-35B-A3B",
+    },
     "openai": {
         "label": "OpenAI",
         "base_url": "https://api.openai.com/v1",
@@ -61,8 +66,18 @@ DEFAULT_CONFIG = {
     "privacy_accepted": False,
 }
 
-# 思考强度 -> 最大思维链 token 数（仅硅基流动等支持 enable_thinking 的模型生效）
-THINKING_LEVELS = {"off": 0, "low": 512, "medium": 1024, "high": 2048}
+# 抽象档位 -> 硅基流动的思维链 token 预算；on/auto 表示不设强度参数
+THINKING_LEVELS = {"off": 0, "low": 512, "medium": 1024, "high": 2048, "on": -1, "auto": -1}
+
+# 档位显示名（预算型平台可直接带 token 数，其他平台由能力表覆盖）
+_THINKING_LABELS = {
+    "off": "关闭（最快）",
+    "low": "轻 · 512 tokens",
+    "medium": "中 · 1024 tokens",
+    "high": "深 · 2048 tokens",
+    "on": "开启（默认强度）",
+    "auto": "自动（模型默认）",
+}
 
 MESSAGES = {
     "AUTH_FAILED": "API Key 无效或没有权限，请到设置里检查密钥",
@@ -105,10 +120,10 @@ def normalize_config(raw):
             cfg[key] = max(lo, min(hi, float(cfg[key]) if key == "temperature" else int(cfg[key])))
         except (TypeError, ValueError):
             cfg[key] = DEFAULT_CONFIG[key]
-    cfg["thinking_level"] = str(cfg["thinking_level"] or "off").strip().lower()
-    if cfg["thinking_level"] not in THINKING_LEVELS:
-        cfg["thinking_level"] = "off"
     cfg["privacy_accepted"] = bool(cfg["privacy_accepted"])
+    # 思考档位按当前平台+模型收敛：从支持强度的 Qwen3 换到只支持开关的模型时，
+    # 不会继续把 thinking_budget 发给不支持它的模型。
+    cfg["thinking_level"] = thinking_capability(cfg)["level"]
     return cfg
 
 
@@ -139,25 +154,147 @@ def _error_from_response(resp):
     return LLMError("API_ERROR", detail=detail)
 
 
-# 硅基流动上这些模型默认开启「思考模式」，会先输出大段 reasoning_content，
-# 容易拖慢首轮规划、触发超时；可按 thinking_level 控制强度或关闭。
-_THINKING_MODEL_HINTS = ("qwen3", "glm-z1", "deepseek-r1")
+# ── 思考能力适配 ──────────────────────────────────────────────────────────
+# 「会不会思考」由模型决定，「怎么控制强度」是各平台自己的扩展参数。
+# 这里按 base_url 域名 + 模型名归一成抽象档位 off / low / medium / high，
+# 再翻译成该平台要求的字段；前端下拉的选项也由同一张表下发，避免两份清单漂移。
+
+_EFFORT_3 = (("low", "low"), ("medium", "high"), ("high", "max"))
+_EFFORT_4 = (("low", "low"), ("medium", "medium"), ("high", "high"))
 
 
-def _is_thinking_model(cfg):
-    """仅对硅基流动的思考模型发送思考参数，避免误伤其他服务商。"""
-    return ("siliconflow.cn" in cfg["base_url"]
-            and any(h in cfg["model"].lower() for h in _THINKING_MODEL_HINTS))
+def _platform(base_url):
+    host = (urlparse(str(base_url or "")).netloc or "").lower()
+    if "siliconflow.cn" in host or "siliconflow.com" in host:
+        return "siliconflow"
+    if "api.deepseek.com" in host:
+        return "deepseek"
+    if "dashscope.aliyuncs.com" in host:
+        return "qwen"
+    if "open.bigmodel.cn" in host:
+        return "zhipu"
+    if "api.openai.com" in host:
+        return "openai"
+    if "openrouter.ai" in host:
+        return "openrouter"
+    return "custom"
+
+
+def _resolve_thinking(base_url, model):
+    """返回 (mode, levels, note)：该平台+模型有哪些可选档位、实际走哪套参数。"""
+    p = _platform(base_url)
+    m = str(model or "").lower()
+
+    if p == "siliconflow":
+        # 硅基流动上部分模型（如 tencent/Hy4.1-flash）默认思考，且 reasoning_tokens
+        # 与正文共用 max_tokens，不显式关闭会吃光预算导致 content 为空。
+        # 因此 off 对全部模型统一发 enable_thinking=False，不依赖模型名白名单。
+        if "qwen3" in m:
+            return ("sf_budget", ["off", "low", "medium", "high"],
+                    "Qwen3：enable_thinking + thinking_budget（512/1024/2048），到上限强制停思考")
+        if "deepseek-v4" in m:
+            return ("sf_v4", ["off", "medium", "high"],
+                    "DeepSeek-V4：仅 high / max 两档；关闭用 enable_thinking=false")
+        if any(h in m for h in ("glm-z1", "deepseek-r1", "qwq", "r1-distill")):
+            return ("sf_budget_soft", ["off", "low", "medium", "high"],
+                    "thinking_budget 为软上限，非 Qwen3 模型达到上限后可能仍继续思考")
+        return ("sf_switch", ["off", "on"],
+                "该模型无思考强度档位，仅支持 enable_thinking 开关；关闭可避免思考占满输出预算")
+
+    if p == "qwen":
+        if "qwen3" in m:
+            return ("sf_budget", ["off", "low", "medium", "high"],
+                    "Qwen3：enable_thinking + thinking_budget（512/1024/2048）")
+        return ("none", ["auto"], "该模型未提供思考强度设置")
+
+    if p == "deepseek":
+        if "v4" in m:
+            return ("ds_thinking", ["off", "low", "medium", "high"],
+                    "DeepSeek-V4：thinking.type 开关 + reasoning_effort（low/high/max）")
+        if "reasoner" in m:
+            return ("ds_reasoner", ["low", "medium", "high"],
+                    "推理模型常开思考，仅提供 reasoning_effort（low/high/max），不可关闭")
+        return ("none", ["auto"], "该模型未提供思考强度设置")
+
+    if p == "zhipu":
+        if any(h in m for h in ("glm-5.3", "glm-5.4")):
+            return ("zhipu_always", ["low", "medium", "high"],
+                    "该模型常开思考，仅提供 reasoning_effort（low/high/max），不可关闭")
+        if "glm-5.2" in m:
+            return ("zhipu_off", ["off", "low", "medium", "high"],
+                    "GLM-5.2：thinking.type 可关闭 + reasoning_effort（low/high/max）")
+        if any(h in m for h in ("glm-4.5", "glm-4.6", "glm-z1", "glm-5")):
+            return ("zhipu_switch", ["off", "on"],
+                    "该模型仅支持 thinking.type 开/关，无强度档位")
+        return ("none", ["auto"], "该模型未提供思考强度设置")
+
+    if p == "openai":
+        if "gpt-5" in m or "o1" in m or "o3" in m or "o4" in m:
+            return ("openai_effort", ["off", "low", "medium", "high"],
+                    "OpenAI 推理模型：reasoning_effort（none/low/medium/high）")
+        return ("none", ["auto"], "该模型未提供思考强度设置")
+
+    if p == "openrouter" and any(h in m for h in
+                                 ("reasoning", "thinking", "r1", "qwen3", "gpt-5", "o1", "o3")):
+        return ("openrouter_effort", ["off", "low", "medium", "high"],
+                "OpenRouter 标准化 reasoning.effort（none/low/medium/high）")
+
+    return ("none", ["auto"], "当前平台/模型未适配思考强度，不发送额外参数")
+
+
+def _level_options(mode, levels):
+    """把抽象档位渲染成对应平台语义的下拉文案。"""
+    labels = dict(_THINKING_LABELS)
+    if mode in ("sf_v4", "ds_thinking", "ds_reasoner", "zhipu_always", "zhipu_off"):
+        labels.update({"low": "轻 · low", "medium": "中 · high", "high": "深 · max"})
+    elif mode in ("openai_effort", "openrouter_effort", "effort_4"):
+        labels.update({"low": "轻 · low", "medium": "中 · medium", "high": "高 · high"})
+    return [{"value": v, "label": labels.get(v, v)} for v in levels]
+
+
+def thinking_capability(cfg):
+    """给设置页下发当前平台+模型可用的思考档位、说明和规范化后的当前档位。"""
+    mode, levels, note = _resolve_thinking(cfg.get("base_url"), cfg.get("model"))
+    level = str(cfg.get("thinking_level") or "off").strip().lower()
+    if level not in levels:
+        level = "off" if "off" in levels else levels[0]
+    return {"mode": mode, "levels": levels, "options": _level_options(mode, levels),
+            "note": note, "level": level}
 
 
 def _thinking_params(cfg):
-    """按配置生成思考参数；关闭时返回 enable_thinking=False，开启时带 thinking_budget。"""
-    if not _is_thinking_model(cfg):
+    """把抽象档位翻译成当前平台实际要发的请求参数。"""
+    cap = thinking_capability(cfg)
+    mode, level = cap["mode"], cap["level"]
+    if mode == "none" or level in ("off", "auto"):
+        if mode == "sf_switch" or mode.startswith("sf_"):
+            return {"enable_thinking": False}
+        if mode in ("ds_thinking", "zhipu_off", "zhipu_switch"):
+            return {"thinking": {"type": "disabled"}}
+        if mode == "openrouter_effort":
+            return {"reasoning": {"effort": "none"}}
+        if mode == "openai_effort":
+            return {"reasoning_effort": "none"}
         return {}
-    budget = THINKING_LEVELS.get(str(cfg.get("thinking_level") or "off"), 0)
-    if budget <= 0:
-        return {"enable_thinking": False}
-    return {"enable_thinking": True, "thinking_budget": budget}
+    if mode in ("sf_budget", "sf_budget_soft"):
+        return {"enable_thinking": True, "thinking_budget": THINKING_LEVELS[level]}
+    if mode == "sf_v4":
+        return {"enable_thinking": True,
+                "reasoning_effort": "high" if level == "medium" else "max"}
+    if mode == "sf_switch":
+        return {}   # 开启用平台默认即可，不强行发 enable_thinking=True
+    effort = dict(_EFFORT_3 if mode in ("ds_thinking", "ds_reasoner",
+                                        "zhipu_always", "zhipu_off") else _EFFORT_4)
+    val = effort.get(level, "medium")
+    if mode in ("ds_thinking", "ds_reasoner"):
+        return {"reasoning_effort": val}
+    if mode in ("zhipu_always", "zhipu_off"):
+        return {"reasoning_effort": val}
+    if mode == "openai_effort":
+        return {"reasoning_effort": val}
+    if mode == "openrouter_effort":
+        return {"reasoning": {"effort": val}}
+    return {}
 
 
 def _request(cfg, payload, stream=False, timeout=60):
@@ -217,7 +354,7 @@ def chat_once(cfg, messages, tools=None, timeout=60, usage_out=None, cancel=None
         payload["tool_choice"] = tool_choice or "auto"
     think = _thinking_params(cfg)
     payload.update(think)
-    if think.get("enable_thinking"):
+    if thinking_capability(cfg)["level"] not in ("off", "auto"):
         timeout = max(timeout, 120)
     resp = _request(cfg, payload, stream=False, timeout=timeout)
     if cancel is not None and cancel.is_set():
@@ -235,19 +372,19 @@ def chat_once(cfg, messages, tools=None, timeout=60, usage_out=None, cancel=None
     return msg
 
 
-def chat_stream(cfg, messages, cancel=None, timeout=60):
+def chat_stream(cfg, messages, cancel=None, timeout=60, max_tokens=None):
     """最终回答轮：流式 yield {"type":"delta","text":...} / {"type":"done","usage":...}。"""
     payload = {
         "model": cfg["model"],
         "messages": messages,
         "temperature": cfg["temperature"],
-        "max_tokens": cfg["max_tokens"],
+        "max_tokens": max_tokens or cfg["max_tokens"],
         "stream": True,
         "stream_options": {"include_usage": True},
     }
     think = _thinking_params(cfg)
     payload.update(think)
-    if think.get("enable_thinking"):
+    if thinking_capability(cfg)["level"] not in ("off", "auto"):
         timeout = max(timeout, 120)
     resp = _request(cfg, payload, stream=True, timeout=timeout)
     # 硅基流动的 text/event-stream 不带 charset，requests 默认按 ISO-8859-1

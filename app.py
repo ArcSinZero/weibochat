@@ -24,9 +24,10 @@ sys.path.insert(0, str(ROOT))
 
 import serve  # noqa: E402
 from http.server import ThreadingHTTPServer  # noqa: E402
+from logger import log, setup_logging  # noqa: E402
 from paths import data_dir, resource_dir  # noqa: E402
 from tray import Tray  # noqa: E402
-from version import APP_NAME  # noqa: E402
+from version import APP_NAME, APP_VERSION  # noqa: E402
 
 PORT = serve.PORT
 TITLE = APP_NAME
@@ -239,6 +240,9 @@ def ensure_server() -> ThreadingHTTPServer | None:
 
 def main():
     import webview
+
+    setup_logging()
+    log.info("启动 %s v%s，数据目录 %s", APP_NAME, APP_VERSION, data_dir())
 
     ensure_server()
 

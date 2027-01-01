@@ -289,10 +289,19 @@ NOT_SYS_SQL = ("COALESCE(recall,0)=0 AND COALESCE(type,0) NOT IN (100,322,344) "
                "AND COALESCE(json_extract(extra,'$.sys_type'),0)=0")
 
 
-def is_system_row(recall=None, type_=None, sender_id=None):
-    """一条消息是不是系统提示。touch_group_last 用它决定要不要覆盖预览。"""
-    return bool(recall or (type_ in (100, 322, 344)) or
-                str(sender_id or '') == '5394206608')
+def is_system_row(recall=None, type_=None, sender_id=None, extra=None):
+    """一条消息是不是系统提示。touch_group_last / 同步快照 / 推送入库共用，
+    与 NOT_SYS_SQL、前端 msgMeta.special 保持同一口径（含 extra.sys_type）。"""
+    if recall or (type_ in (100, 322, 344)) or str(sender_id or '') == '5394206608':
+        return True
+    if extra:
+        try:
+            d = json.loads(extra) if isinstance(extra, (str, bytes)) else extra
+        except Exception:
+            return False
+        if isinstance(d, dict) and d.get('sys_type'):
+            return True
+    return False
 
 
 def _preview(text, limit=80):
@@ -419,11 +428,12 @@ def touch_group_last(conn, group_id, mid, ts, content, commit=True, system=None)
     if system is None:
         try:
             mr = conn.execute(
-                "SELECT recall, type, sender_id FROM messages "
+                "SELECT recall, type, sender_id, extra FROM messages "
                 "WHERE group_id=? AND msg_key=? LIMIT 1", (group_id, str(mid))).fetchone()
         except sqlite3.Error:
             mr = None
-        system = bool(mr) and is_system_row(mr["recall"], mr["type"], mr["sender_id"])
+        system = bool(mr) and is_system_row(
+            mr["recall"], mr["type"], mr["sender_id"], mr["extra"])
     if system:
         conn.execute(
             "UPDATE groups SET last_mid=?, last_msg_at=? WHERE group_id=?",

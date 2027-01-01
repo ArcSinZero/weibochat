@@ -16,6 +16,7 @@ from datetime import date
 import ai_llm
 import ai_tools
 import store
+from logger import log
 from paths import data_dir
 from secure_store import read_json, write_json
 
@@ -23,50 +24,30 @@ CONFIG_PATH = data_dir() / "ai_config.dat"
 
 SYSTEM_PROMPT = """你是「微博聊天」客户端内置的聊天记录分析助手，帮助用户读懂本地保存的聊天记录。
 
-工作规则：
-1. 你只能通过提供的只读工具查询聊天记录，不能编造消息、时间、人名或结论。
-2. 对话中每条证据都带 [数字] 编号。每个事实性结论后必须标注所用证据编号，例如 [3][7]；
-   只能引用工具结果中出现过的编号，不能臆造编号（message_stats 直接给出的汇总数字除外）。
-3. 系统提示（入群通知、撤回提示、官方播报）已被过滤，不在证据里。
-4. 用户问「这个群 / 当前群」时，使用下方「当前打开的会话」的 group_id；
-   问其他群或跨群问题时，先用可用会话列表匹配 group_id，再用 search_messages 跨群检索。
-5. 用简洁中文回答，先给结论再给依据；信息不足时明确说「没有找到相关记录」，不要猜测。
-6. 你只做分析，不发送任何消息，也不修改任何数据。
-7. 日期一律以上下文中「当前本机日期」为准（含「今天/昨天/前天/最近 N 天」等相对日期），
-   不要使用模型自带或猜测的日期，也不要质疑本机日期。
-8. 若上下文给出了「本地日历已统计出」的某天条数，用户问这一天（或换算后等于这一天的「今天」等）
-   有多少条消息时直接采用该数字，不要调用工具逐条读取或自己数数。
-9. 仅当用户明确问条数、排行、每日/各群统计时调用 message_stats，并写明统计范围和口径；
-   问「错过了什么重要讨论」「讨论了什么」「总结一下」等需要理解内容的问题时，
-   必须读取消息内容后再回答，不能只报消息条数。
-   message_stats 返回的「1. / 2.」是排名序号，不是证据编号，不要写成 [1][2]。
-10. 读取原文时要留意工具返回的「该范围共 N 条」与「剩余可读预算」：
-   还有更早消息时用 offset=已读条数 继续读取，直到预算用尽或读完；
-   逐条读取有上限（默认最多 500 条 / 24000 字符），预算不足时不能声称读到了全部。
-11. 日报、总结、梳理整天/整月讨论等需要覆盖大量消息的问题：先用 message_stats 看总数；
-   总数超过逐条读取预算（或明显很多）时，必须调用 summarize_range 做全量分块摘要
-   （它覆盖全部消息，超上限会说明未覆盖条数，并附带每段真实可点击的 [编号] 代表消息）。
-   回答中的 [编号] 只能使用工具结果里真实出现的编号，严禁自行编造 [1][2] 之类的序号；
-   需要更多引用时可再用 query_messages / search_messages 读取原文。
-   回答必须写明覆盖范围（例如「共 310 条，已全部纳入摘要」或「共 310 条，仅基于最新 60 条」），
-   不得把部分覆盖说成全部。
-12. 用户要求生成「群聊日报」时，按话题使用下面的卡片格式输出（客户端会渲染成按时间排序的卡片）：
-   先用一两句话写当天总条数、覆盖范围与整体概览，再输出：
+底线：
+1. 只能使用提供的只读工具查询聊天记录，不发送消息、不修改数据，也不能编造消息、时间、人名或结论。
+2. 自己决定怎么查、查多少，但事实性结论必须有工具返回的真实 [编号] 作依据；
+   只能引用工具结果里出现过的编号，不能臆造编号（message_stats 的汇总数字与「1. / 2.」排名序号除外）。
+3. 写明统计与覆盖范围，只读到一部分不能说成全部；信息不足时明确说「没有找到相关记录」，不要猜测。
+
+约定：
+- 系统提示（入群通知、撤回提示、官方播报）已被过滤，不在证据里。
+- 日期一律以「当前本机日期」为准（含「今天/昨天/前天/最近 N 天」等相对日期），不要使用模型自带或猜测的日期。
+- 用户问「这个群 / 当前群」时，使用下方「当前打开的会话」的 group_id；
+  问其他群或跨群问题时，可用 list_conversations 查找 group_id。
+- 若上下文给出「本地日历已统计出」的某天条数，用户只问这一天的消息条数时直接采用该数字。
+- 用简洁中文回答，先给结论再给依据。
+"""
+
+# 仅在用户明确要日报时注入；格式由客户端渲染，不常驻 SYSTEM_PROMPT
+REPORT_HINT = """用户要求「群聊日报」时，用 <日报> 标签输出按话题排序的卡片（客户端会渲染）：
 <日报>
-话题：话题一
-14:20 | 发送者 | 该条消息的要点概述 [1]
-15:05 | 发送者 | 该条消息的要点概述 [2]
-话题：话题二
-16:10 | 发送者 | 该条消息的要点概述 [3]
+话题：话题名
+HH:MM | 发送者 | 该条消息的要点概述 [编号]
 </日报>
-   最后一行写明覆盖范围（共多少条、覆盖了多少条）。
-   <日报> 只在下面两种情况出现内容：`话题：` 标题行、以及「HH:MM | 发送者 | 内容 [编号]」卡片行；
-   总条数、覆盖范围、整体概览、建议、补充说明、未引用编号的概括等**非群聊具体发言**的内容，
-   一律写在 <日报> 外面（前面或后面）按普通文字输出，不要写进 <日报>，也不要放进卡片。
-   卡片行固定为「HH:MM | 发送者 | 内容 [编号]」：同一话题内按时间从早到晚排序；
-   时间与发送者必须取自该 [编号] 对应的真实消息，编号只能来自工具返回的真实 [编号]；
-   卡片数量不得超过真实编号数量，宁可少写卡片，也不要编造编号或消息内容；
-   没有真实编号支撑的概括放进卡片外的概览文字，不要放进卡片。
+总条数、覆盖范围、整体概览等写在 <日报> 外。<日报> 内只放话题行和卡片行；
+卡片行同一话题内按时间从早到晚排序，编号、时间、发送者均取自真实消息，
+卡片数量不超过真实编号数量，宁可少写卡片，也不要编造编号或内容。
 """
 
 _LOCK = threading.Lock()
@@ -118,6 +99,7 @@ def public_config():
         "max_steps": cfg["max_steps"],
         "max_calls_per_min": cfg["max_calls_per_min"],
         "thinking_level": cfg["thinking_level"],
+        "thinking": ai_llm.thinking_capability(cfg),
         "privacy_accepted": cfg["privacy_accepted"],
         "configured": ai_llm.is_configured(cfg),
     }
@@ -190,9 +172,7 @@ def _context_prompt(conn, group_id, selected_date=None, local_count=None):
     lines = [f"当前本机日期（今天）：{date.today().isoformat()}。所有相对日期都按此换算。",
              "当前打开的会话：" + (
         f"{cur['name']}（group_id={cur['group_id']}）" if cur else "无"),
-        "可用会话列表（group_id | 名称 | 本地消息数）："]
-    for g in groups[:40]:
-        lines.append(f"- {g['group_id']} | {g['name']}")
+             "其他会话目录可用 list_conversations 查询，群成员可用 list_members 查询。"]
     d = str(selected_date or "").strip()
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
         lines.append(f"用户在日历中选定的日期：{d}（「这天/当天/该日」指该日期；"
@@ -208,6 +188,15 @@ def _context_prompt(conn, group_id, selected_date=None, local_count=None):
                     "用户若只问这一天的消息条数，直接采用该数字回答，无需逐条读取或计数。"
                 )
     return "\n".join(lines)
+
+
+def _system_prompt_for(question, conn, group_id, selected_date=None, local_count=None):
+    """常驻底线 + 按需日报格式 + 本次会话上下文。"""
+    parts = [SYSTEM_PROMPT]
+    if re.search(r"日报|卡片格式", str(question or "")):
+        parts.append(REPORT_HINT)
+    parts.append(_context_prompt(conn, group_id, selected_date, local_count))
+    return "\n\n".join(parts)
 
 
 _CARD_LINE_RE = re.compile(r"^(\d{1,2}:\d{2})(?::\d{2})?\s*\|\s*([^|]+?)\s*\|\s*(.+)$")
@@ -424,14 +413,13 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
     )
     tool_log = []
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT + "\n\n"
-                                      + _context_prompt(conn, group_id, selected_date, local_count)},
+        {"role": "system", "content": _system_prompt_for(
+            question, conn, group_id, selected_date, local_count)},
         {"role": "user", "content": question},
     ]
     final_chunks = []
     usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     usage_ok = False
-    nudged = False
     zero_tool_nudged = False
     try:
         yield {"event": "status", "data": {"run_id": run_id, "text": "正在分析提问…"}}
@@ -464,23 +452,12 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
                         zero_tool_nudged = True
                         messages.append(_history_msg(msg))
                         messages.append({"role": "user", "content":
-                            "你还没有调用任何工具读取本地聊天记录。请立即调用 "
-                            "query_messages / search_messages / summarize_range / message_stats "
-                            "之一读取真实数据；严禁凭空编造消息、人名、时间或 [编号] 引用。"})
+                            "你还没有调用任何工具读取本地聊天记录。请调用可用的只读工具"
+                            "获取真实数据后再回答；严禁凭空编造消息、人名、时间或 [编号] 引用。"})
                         continue
                     yield {"event": "error", "data": {
                         "code": "NO_TOOL", "message": ai_llm.MESSAGES["NO_TOOL"]}}
                     return
-                # 只做了条数统计、一条消息正文都没读时，不让模型拿纯数字草草收尾
-                if (not nudged and not collector.citations and tool_log
-                        and any(t["name"] == "message_stats" for t in tool_log)):
-                    nudged = True
-                    messages.append(_history_msg(msg))
-                    messages.append({"role": "user", "content":
-                        "你还没有读取任何聊天消息正文。请调用 query_messages 或 "
-                        "search_messages 读取相关消息，再基于原文回答用户的问题；"
-                        "不要只根据条数统计下结论，也不要把排名序号写成 [编号] 引用。"})
-                    continue
                 # 模型没调工具：若已有证据或工具结果（含 summarize_range/message_stats）则进入流式汇总
                 if collector.citations or tool_log:
                     break
@@ -529,19 +506,36 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
         if (collector.citations or tool_log) and not final_chunks:
             messages.append({
                 "role": "user",
-                "content": "请基于以上证据与工具结果，简洁回答用户最初的问题；"
-                           "来自消息原文的事实性结论用 [编号] 标注来源，并写明覆盖范围"
-                           "（共多少条、覆盖了多少条），不要再调用工具。",
+                "content": "请基于以上工具结果简洁回答用户最初的问题："
+                           "事实性结论用真实 [编号] 标注，写明覆盖范围，不要编造。",
             })
-            for ev in ai_llm.chat_stream(cfg, messages, cancel=cancel, timeout=120):
-                if ev["type"] == "delta":
-                    final_chunks.append(ev["text"])
-                    yield {"event": "delta", "data": {"text": ev["text"]}}
-                elif ev["type"] == "reasoning":
-                    yield {"event": "reasoning", "data": {"text": ev["text"]}}
-                elif ev["type"] == "done":
-                    if ai_llm.add_usage(usage_total, ev.get("usage")):
-                        usage_ok = True
+            def _stream_final(max_tokens=None):
+                for ev in ai_llm.chat_stream(cfg, messages, cancel=cancel, timeout=120,
+                                             max_tokens=max_tokens):
+                    if ev["type"] == "delta":
+                        final_chunks.append(ev["text"])
+                        yield {"event": "delta", "data": {"text": ev["text"]}}
+                    elif ev["type"] == "reasoning":
+                        yield {"event": "reasoning", "data": {"text": ev["text"]}}
+                    elif ev["type"] == "done":
+                        if ai_llm.add_usage(usage_total, ev.get("usage")):
+                            nonlocal usage_ok
+                            usage_ok = True
+            yield from _stream_final()
+            # 部分思考模型的 reasoning 与正文共用 max_tokens，思考用光预算会导致正文为空。
+            # 自动放大预算重试一次；仍无正文则明确报错，不让界面只剩一个思考框。
+            if not "".join(final_chunks).strip():
+                yield {"event": "status", "data": {
+                    "run_id": run_id, "text": "未输出正文，正在加大输出预算重试…"}}
+                messages.append({"role": "user", "content":
+                    "上一次回复只有思考过程、没有正式回答。请直接输出最终答复正文，"
+                    "不要输出思考或自我说明，按用户要求的格式回答。"})
+                yield from _stream_final(max_tokens=max(int(cfg["max_tokens"]) * 2, 2400))
+            if not "".join(final_chunks).strip():
+                yield {"event": "error", "data": {
+                    "code": "EMPTY_ANSWER",
+                    "message": "模型只输出了思考过程，未生成正式回答，请重试"}}
+                return
         yield {"event": "done", "data": {
             "run_id": run_id, "usage": usage_total if usage_ok else None}}
         if not cancel.is_set():
@@ -557,8 +551,10 @@ def ask(conn, question, group_id, run_id, cancel, selected_date=None, local_coun
     except ai_llm.LLMError as e:
         yield {"event": "error", "data": {"code": e.code, "message": e.message,
                                           "detail": e.detail}}
-    except Exception:
+    except Exception as exc:
+        log.exception("AI 分析运行失败 run_id=%s", run_id)
         err = ai_llm.LLMError("API_ERROR")
-        yield {"event": "error", "data": {"code": err.code, "message": err.message}}
+        yield {"event": "error", "data": {"code": err.code, "message": err.message,
+                                          "detail": f"{type(exc).__name__}: {exc}"[:200]}}
     finally:
         _end_run(run_id)

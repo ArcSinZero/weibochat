@@ -36,6 +36,7 @@ from store import (DB_PATH, count_messages, daily_message_counts, get_conn, get_
                    upsert_message, upsert_members, upsert_user)
 from paths import data_dir, resource_dir, app_root
 import ai_agent
+import ai_llm
 import ai_tools
 from version import APP_NAME, APP_VERSION
 from weibo_api import LoginRequired, WeiboClient
@@ -71,15 +72,15 @@ def _first_fid(raw):
 
 
 RECENT_DAYS = 7      # 全新会话（本地一条消息都没有）首次拉最近 7 天
-RECENT_MAX_PAGES = 50      # 阶段一单会话页数上限（50×20=1000 条保险丝）
-HISTORY_MAX_PAGES = 5000   # 阶段二单会话页数上限（每页 20 条，5000 页=10 万条，可多轮续跑）
+RECENT_MAX_PAGES = 20      # 阶段一单会话页数上限（20×50=1000 条保险丝）
+HISTORY_MAX_PAGES = 2000   # 阶段二单会话页数上限（每页 50 条，2000 页=10 万条，可多轮续跑）
 
 
 class SyncManager:
     """后台同步：启动自动同步只跑阶段一（拉新消息）；
     手动点「同步本会话」只对当前会话跑阶段二（补历史到会话开头）。
 
-    进度口径：阶段一按已完成会话数；阶段二按页数占保险丝（5000 页）比例。
+    进度口径：阶段一按已完成会话数；阶段二按页数占保险丝（2000 页）比例。
     """
 
     def __init__(self):
@@ -150,6 +151,8 @@ class SyncManager:
         except Exception as e:
             name = type(e).__name__
             msg = f"登录态失效：{e}，请重新登录" if name == "LoginRequired" else f"出错：{name}: {e}"
+            if name == "LoginRequired":
+                notify_login_expired(str(e))
             self.log.append(msg)
             self.last_result = {"ok": False, "error": str(e)}
             traceback.print_exc()
@@ -416,6 +419,48 @@ class Hub:
 HUB = Hub()
 
 
+# —— 登录态失效信号 ——
+# 后台同步、实时推送、撤回对账、微博 OG 各自检测到 LoginRequired 后都汇聚到这里：
+# 一次登录周期内只停后台任务 + 向所有窗口广播一次，避免重复弹窗与无意义重试。
+# 扫码拿到新凭证后复位。
+_LOGIN_EXPIRED_LOCK = threading.Lock()
+_LOGIN_EXPIRED = False
+
+
+def login_expired():
+    with _LOGIN_EXPIRED_LOCK:
+        return _LOGIN_EXPIRED
+
+
+def reset_login_expired():
+    global _LOGIN_EXPIRED
+    with _LOGIN_EXPIRED_LOCK:
+        _LOGIN_EXPIRED = False
+
+
+def notify_login_expired(reason=""):
+    """后台判定登录失效：停同步/推送/对账，并通过 SSE 通知界面弹扫码。"""
+    global _LOGIN_EXPIRED, _RECONCILE_CLIENT
+    with _LOGIN_EXPIRED_LOCK:
+        if _LOGIN_EXPIRED:
+            return False
+        _LOGIN_EXPIRED = True
+    msg = str(reason or "登录态已失效，请重新扫码登录")
+    print(f"[login] 检测到登录失效：{msg}", flush=True)
+    try:
+        SYNC.cancel()
+    except Exception:
+        pass
+    _stop_realtime()
+    try:
+        with _RECONCILE_CLIENT_LOCK:
+            _RECONCILE_CLIENT = None
+    except Exception:
+        pass
+    HUB.broadcast("login_expired", reason=msg)
+    return True
+
+
 # —— 新消息 → 托盘闪烁 ——
 # serve 不依赖 tray/app：桌面入口把回调注册进来，这里只负责在「他人新消息」
 # 入库后通知一声。回调在实时推送线程被调用，切 UI 线程由实现方（Tray）自己做。
@@ -501,6 +546,9 @@ def reconcile_recalls(group_id, force=False):
                 for mid in newly:
                     HUB.broadcast("recall", group_id=gid, mid=str(mid),
                                   unread=unread_map(), owner_unread=owner_unread_map())
+        except LoginRequired as e:
+            print(f"[reconcile] {gid} 登录态失效：{e}", flush=True)
+            notify_login_expired(str(e))
         except Exception as e:      # 对账失败不能影响查看消息
             print(f"[reconcile] {gid} 失败：{type(e).__name__}: {e}", flush=True)
 
@@ -727,11 +775,13 @@ def on_push_dm(payload):
             if r["uid"]:
                 upsert_user(conn, r["uid"], screen_name=r["screen_name"], commit=False)
             touch_group_last(conn, conv, r["mid"], r["ts"], r["content"], commit=False,
-                             system=is_system_row(r.get("recall"), r.get("type"), r.get("uid")))
+                             system=is_system_row(r.get("recall"), r.get("type"),
+                                                  r.get("uid"), r.get("extra")))
             if sid != me:      # 自己发的私聊推送回来不加未读
                 # 系统提示仍入库/展示，但不算需要闪托盘的新聊天消息。
-                # 单聊的 sys_type 不在扁平字段里，需回看原始推送帧。
-                system = (is_system_row(r.get("recall"), r.get("type"), r.get("uid"))
+                # extra.sys_type 已并入统一口径；原始推送帧的扁平 sys_type 再兜一层。
+                system = (is_system_row(r.get("recall"), r.get("type"),
+                                        r.get("uid"), r.get("extra"))
                           or bool(m.get("sys_type")))
                 from_other = not system
         conn.commit()
@@ -742,7 +792,7 @@ def on_push_dm(payload):
         return
     _advance_push_cursor(conv)   # 健康推送定时推进游标（内部带节流/断线校验）
     _notify_new_message(from_other)
-    print(f"[realtime] 新私聊 {name or conv} / {r['sender']} / {r['content'][:30]}", flush=True)
+    print(f"[realtime] 新私聊 {name or conv} / mid={r['mid']} / {r['sender']}", flush=True)
     msg = {"id": 0, "group_id": conv, "msg_key": r["mid"], "sender": r["sender"],
            "sender_id": r["uid"], "display_name": r["sender"], "content": r["content"],
            "time_str": r["time_str"], "sort_ts": r["ts"], "extra": r["extra"],
@@ -863,11 +913,13 @@ def on_push(payload):
                 upsert_user(conn, r["uid"], screen_name=r["screen_name"], commit=False)
                 upsert_members(conn, gid, [{"uid": r["uid"]}], commit=False)
             touch_group_last(conn, gid, r["mid"], r["ts"], r["content"], commit=False,
-                             system=is_system_row(r.get("recall"), r.get("type"), r.get("uid")))
+                             system=is_system_row(r.get("recall"), r.get("type"), r.get("uid"),
+                                                  r.get("extra")))
             # 自己发的消息也会通过推送回来，不应该给自己加未读；
             # 系统提示同样入库/展示，但不触发托盘闪烁。
             if not (r["uid"] and r["uid"] == _self_uid()):
-                from_other = not is_system_row(r.get("recall"), r.get("type"), r.get("uid"))
+                from_other = not is_system_row(r.get("recall"), r.get("type"),
+                                               r.get("uid"), r.get("extra"))
         conn.commit()
     finally:
         conn.close()
@@ -884,7 +936,7 @@ def on_push(payload):
                           unread=unread_map(), owner_unread=owner_unread_map())
         return
     _notify_new_message(from_other)
-    print(f"[realtime] 新消息 {name or gid} / {r['sender']} / {r['content'][:30]}", flush=True)
+    print(f"[realtime] 新消息 {name or gid} / mid={r['mid']} / {r['sender']}", flush=True)
     # 广播必须带上 fids/media_url/cover_fid：前端实时 append 渲染靠它们判断
     # hasMedia（hasMedia=false 的图片会退化成「图片 分享图片」文字占位，
     # 重启后从库里读才恢复图片——推送入库是完整的，只是这里漏传）
@@ -916,6 +968,8 @@ def on_rt_status(state):
 
 def ensure_realtime(restart=False):
     """按需启动推送线程；登录态变化时可 restart=True 重建。"""
+    if login_expired():
+        return None
     with _RT["lock"]:
         old = _RT["rt"]
         if old is not None and not restart:
@@ -929,7 +983,8 @@ def ensure_realtime(restart=False):
             from realtime import Realtime
             from weibo_api import WeiboClient
             client = WeiboClient(verbose=False, min_interval=0)
-            rt = Realtime(client, on_event=on_push, on_status=on_rt_status)
+            rt = Realtime(client, on_event=on_push, on_status=on_rt_status,
+                          on_login_expired=notify_login_expired)
             rt.start()
         except Exception as e:
             print(f"[realtime] 启动失败：{type(e).__name__}: {e}", flush=True)
@@ -1019,9 +1074,30 @@ def _lp_bid(url):
         return None
 
 
+def _lp_auth_failed(r):
+    """判断依赖微博登录态的 OG 请求是否被服务端判鉴权失败。
+
+    只认明确的 401/403、被导到 passport 登录页、或错误体里含 auth/login 字样；
+    网络超时、5xx、第三方站点失败一律不算，避免误弹扫码。
+    """
+    if r.status_code in (401, 403):
+        return True
+    final = (getattr(r, "url", "") or "").lower()
+    if "passport.weibo.com" in final or "login.weibo.com" in final:
+        return True
+    try:
+        body = r.text[:800].lower()
+    except Exception:
+        return False
+    return ("auth failed" in body or "auth fail" in body
+            or "cookie expires" in body or "login required" in body)
+
+
 def _lp_weibo(bid):
     r = _api_client().s.get("https://weibo.com/ajax/statuses/show?id=" + bid,
                             headers={"User-Agent": _LP_UA}, timeout=15)
+    if _lp_auth_failed(r):
+        raise LoginRequired("微博链接预览鉴权失败")
     d = r.json()
     user = d.get("user") or {}
     title = (user.get("screen_name") or "").strip()
@@ -1171,13 +1247,20 @@ def _lp_expand(url):
             r = _api_client().s.get(url, headers={"User-Agent": _LP_UA}, timeout=12,
                                     allow_redirects=True, stream=True)
             final = r.url or url
+            code = r.status_code
             r.close()
+            if code in (401, 403):
+                raise LoginRequired("t.cn 短链展开鉴权失败")
             if "passport.weibo.com/visitor" in final:
                 qs = parse_qs(urlparse(final).query)
                 real = (qs.get("url") or qs.get("u") or [""])[0]
                 if real:
                     return real
+            if "passport.weibo.com" in final or "login.weibo.com" in final:
+                raise LoginRequired("t.cn 短链被导向登录页")
             return final
+        except LoginRequired:
+            raise
         except Exception:
             return url
     if re.match(r"^https?://b23\.tv/", url, re.I):
@@ -1227,6 +1310,10 @@ def _lp_fetch(url):
         data["ok"] = True
         _lp_save(url, {"ts": now, "ttl": _LP_TTL_OK, "ok": True, "data": data})
         return data
+    except LoginRequired as e:
+        # 鉴权失败不写坏缓存，否则扫码恢复后仍会看到残缺卡片一小时
+        notify_login_expired(str(e))
+        return {"ok": False, "error": "login expired"}
     except Exception as e:
         _lp_save(url, {"ts": now, "ttl": _LP_TTL_BAD, "ok": False,
                        "error": str(e)[:120]})
@@ -1516,7 +1603,8 @@ def _persist_sent(gid, kind, name, resp, fid=None):
                 if kind != "user":
                     upsert_members(conn, gid, [{"uid": r["uid"]}], commit=False)
             touch_group_last(conn, gid, r["mid"], r["ts"], r["content"], commit=False,
-                             system=is_system_row(r.get("recall"), r.get("type"), r.get("uid")))
+                             system=is_system_row(r.get("recall"), r.get("type"), r.get("uid"),
+                                                  r.get("extra")))
         conn.commit()
     finally:
         conn.close()
@@ -1670,6 +1758,7 @@ def login_poll():
         return {"status": "error", "msg": "扫码成功但接口没返回会话，请重试"}
 
     auth.save_cookies(cs)
+    reset_login_expired()
     with _login_lock:
         _login["q"] = None
     print(f"[login] 扫码登录成功：{len(cs)} 条 cookie，{len(contacts)} 个会话", flush=True)
@@ -1949,6 +2038,7 @@ def do_logout(wipe=False):
     SYNC.cancel()
     stopped = SYNC.wait_stopped(10)
     _stop_realtime()
+    reset_login_expired()
     cleared = auth.clear_cookies()
     removed, failed = ([], [])
     if wipe:
@@ -2771,6 +2861,14 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/ai/config":
                 ai_agent.merge_key(body)
                 self._json({"ok": True, "config": ai_agent.public_config()})
+            elif p == "/api/ai/thinking":
+                # 设置页编辑服务商/地址/模型时实时查询该组合支持的思考档位
+                cfg = {**ai_agent.load_config(),
+                       "base_url": str(body.get("base_url") or ""),
+                       "model": str(body.get("model") or ""),
+                       "thinking_level": str(body.get("thinking_level") or "off")}
+                self._json({"ok": True, "thinking": ai_llm.thinking_capability(
+                    ai_llm.normalize_config(cfg))})
             elif p == "/api/ai/test":
                 ok, msg = ai_agent.test_config(body)
                 self._json({"ok": ok, "message": msg})
@@ -2936,6 +3034,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self._json(send_message(gid, content))
             except LoginRequired as e:
+                notify_login_expired(str(e))
                 self._json({"ok": False, "login": False,
                             "error": f"登录态已失效：{e}"}, 401)
             except ValueError as e:
@@ -2961,6 +3060,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self._json(send_image(one("group_id"), fname, raw))
             except LoginRequired as e:
+                notify_login_expired(str(e))
                 self._json({"ok": False, "login": False,
                             "error": f"登录态已失效：{e}"}, 401)
             except ValueError as e:
@@ -2986,6 +3086,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(recall_message(body.get("group_id") or body.get("gid"),
                                           body.get("mid")))
             except LoginRequired as e:
+                notify_login_expired(str(e))
                 self._json({"ok": False, "login": False,
                             "error": f"登录态已失效：{e}"}, 401)
             except ValueError as e:
